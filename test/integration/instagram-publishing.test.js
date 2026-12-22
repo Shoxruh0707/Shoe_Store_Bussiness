@@ -17,7 +17,7 @@ function testTransport() {
       assert.equal(url.pathname, '/oauth/access_token');
       assert.equal(options.body.get('client_id'), env.META_APP_ID);
       const code = options.body.get('code');
-      return { ok: true, json: async () => ({ data: [{ access_token: `short-${code}`, user_id: code, permissions: 'instagram_business_basic,instagram_business_content_publish' }] }) };
+      return { ok: true, json: async () => ({ data: [{ access_token: `short-${code}`, user_id: code, permissions: 'instagram_business_basic,instagram_business_content_publishing' }] }) };
     }
     assert.equal(url.origin, 'https://graph.instagram.com');
     if (url.pathname === '/access_token') {
@@ -37,7 +37,7 @@ test('OAuth state is single-use and independent owners connect distinct encrypte
     assert.equal(response.status, 200, JSON.stringify(response.body));
     const url = new URL(response.body.data.authorizationUrl);
     assert.equal(url.origin, 'https://www.instagram.com');
-    assert.equal(url.searchParams.get('scope'), 'instagram_business_basic,instagram_business_content_publish');
+    assert.equal(url.searchParams.get('scope'), 'instagram_business_basic,instagram_business_content_publishing');
     return url.searchParams.get('state');
   };
   assert.equal((await request(2, '/integrations/instagram/connect', 'POST', {})).status, 403);

@@ -1,6 +1,7 @@
 const crypto = require('node:crypto');
 const { buildAnnouncement } = require('./announcement');
-const SCOPES = ['instagram_business_basic', 'instagram_business_content_publish'];
+// Current Instagram API with Instagram Login permission names.
+const SCOPES = ['instagram_business_basic', 'instagram_business_content_publishing'];
 const LOCK = "CONCAT('ombor:ig:', LEFT(SHA2(DATABASE(),256),40))";
 
 function instagramConfig(env) {
