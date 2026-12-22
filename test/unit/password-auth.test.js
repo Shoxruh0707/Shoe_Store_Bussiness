@@ -24,8 +24,8 @@ function authPool({ withUser = true, withStore = true } = {}) {
   const hash = bcrypt.hashSync('correct horse', 4);
   return {
     execute: async (sql, values) => {
-      if (sql.includes('FROM users') && sql.includes('phone_number = ?')) {
-        return [withUser ? [{ id: 7, fname: 'API', lname: 'User', phoneNumber: values[0], passwordHash: hash, role: 'seller', sessionVersion: 1 }] : []];
+      if (sql.includes('FROM users') && sql.includes('email = ?')) {
+        return [withUser ? [{ id: 7, fname: 'API', lname: 'User', email: values[0], phoneNumber: '+998901234567', passwordHash: hash, role: 'seller', sessionVersion: 1 }] : []];
       }
       if (sql.includes('FROM users') && sql.includes('WHERE id = ?')) {
         return [[{ id: 7, fname: 'API', lname: 'User', phoneNumber: '+998901234567', role: 'seller', sessionVersion: 1 }]];
@@ -49,7 +49,7 @@ function makeApp(pool, logger = { error: () => {} }) {
   });
 }
 
-test('login returns a generic 401 for unknown phone and wrong password', async () => {
+test('login returns a generic 401 for unknown email and wrong password', async () => {
   for (const attempt of [
     { pool: authPool({ withUser: false }), password: 'correct horse' },
     { pool: authPool(), password: 'wrong password' }
@@ -59,11 +59,11 @@ test('login returns a generic 401 for unknown phone and wrong password', async (
       const response = await fetch(origin + '/api/auth/login', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ phoneNumber: '+998901234567', password: attempt.password })
+        body: JSON.stringify({ email: 'user@example.com', password: attempt.password })
       });
       const body = await response.json();
       assert.equal(response.status, 401);
-      assert.deepEqual(body, { success: false, error: 'Invalid phone number or password.', message: 'Invalid phone number or password.' });
+      assert.deepEqual(body, { success: false, error: 'Invalid email or password.', message: 'Invalid email or password.' });
       assert.doesNotMatch(JSON.stringify({ body, logs }), /correct horse|wrong password|passwordHash/);
     });
   }
@@ -74,7 +74,7 @@ test('login establishes an authenticated session', async () => {
     const login = await fetch(origin + '/api/auth/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ phoneNumber: '+998901234567', password: 'correct horse' })
+      body: JSON.stringify({ email: 'user@example.com', password: 'correct horse' })
     });
     assert.equal(login.status, 200);
     assert.match(login.headers.get('set-cookie'), /HttpOnly/);
@@ -90,7 +90,7 @@ test('authenticated user without membership cannot access store data', async () 
     const login = await fetch(origin + '/api/auth/login', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ phoneNumber: '+998901234567', password: 'correct horse' })
+      body: JSON.stringify({ email: 'user@example.com', password: 'correct horse' })
     });
     const cookie = login.headers.get('set-cookie').split(';', 1)[0];
     const store = await fetch(origin + '/api/store', { headers: { cookie } });

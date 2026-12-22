@@ -1472,23 +1472,23 @@ route("post", "/api/auth/password-reset/complete", async (request, response) => 
 
 route("post", "/api/auth/login", async (request, response, next) => {
   try {
-    const phoneNumber = validatePhone(request.body?.phoneNumber);
+    const email = require('./src/auth/identifiers').normalizeEmail(request.body?.email);
     const password = typeof request.body?.password === "string" ? request.body.password : "";
     let user = null;
-    if (phoneNumber && password && password.length <= 1024) {
+    if (email && password && password.length <= 1024) {
       const [users] = await pool.execute(
         `SELECT id, fname, lname, email, email_verified_at AS emailVerifiedAt, phone_number AS phoneNumber, password_hash AS passwordHash, role,
                 session_version AS sessionVersion
          FROM users
-         WHERE phone_number = ?
+         WHERE email = ?
          LIMIT 1`,
-        [phoneNumber]
+        [email]
       );
       user = users[0] || null;
     }
     const valid = await verifyPassword(password, user?.passwordHash || DUMMY_PASSWORD_HASH);
     if (!user || !valid) {
-      apiMessage(response, "Invalid phone number or password.", 401);
+      apiMessage(response, "Invalid email or password.", 401);
       return;
     }
     delete user.passwordHash;
@@ -1505,6 +1505,19 @@ route("get", "/api/auth/me", requireAuth, (request, response) => {
     onboardingRequired: !request.store,
     permissions: permissionsForRole(request.store?.storeRole)
   });
+});
+
+route("patch", "/api/auth/phone", requireAuth, async (request, response) => {
+  const phoneNumber = validatePhone(request.body?.phoneNumber);
+  if (!phoneNumber || phoneNumber.length > 15) return apiMessage(response, "Enter a valid phone number.", 400);
+  try {
+    const [result] = await pool.execute("UPDATE users SET phone_number=? WHERE id=?", [phoneNumber, request.user.id]);
+    if (!result.affectedRows) return apiMessage(response, "User not found.", 404);
+    apiData(response, { phoneNumber });
+  } catch (error) {
+    if (error.code === "ER_DUP_ENTRY") return apiMessage(response, "This phone number is already linked to an account.", 409);
+    throw error;
+  }
 });
 
 route("post", "/api/auth/email/start", requireAuth, async (request, response) => {

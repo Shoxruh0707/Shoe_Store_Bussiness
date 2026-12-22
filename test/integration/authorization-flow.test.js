@@ -9,7 +9,7 @@ const { readConfig } = require('../../src/config');
 const os = require('node:os');
 
 const registration = {
-  fname: 'API', lname: 'Owner', email: 'owner@example.com', phoneNumber: '+998901234567',
+  fname: 'API', lname: 'Owner', email: 'owner@example.com',
   password: 'correct-horse', passwordConfirmation: 'correct-horse'
 };
 
@@ -45,6 +45,7 @@ test('verified signup creates an unaffiliated account and the legacy signup cann
     const cookie = verify.headers.get('set-cookie').split(';', 1)[0];
     const verified = await verify.json();
     assert.equal(verified.user.email, 'owner@example.com');
+    assert.equal(verified.user.phoneNumber, null);
     assert.equal(verified.store, null);
     assert.equal(verified.onboardingRequired, true);
 
@@ -54,6 +55,13 @@ test('verified signup creates an unaffiliated account and the legacy signup cann
     assert.equal(session.store, null);
     assert.equal(session.onboardingRequired, true);
     assert.equal(session.permissions.viewInventory, false);
+    const attachedPhone = await fetch(origin + '/api/auth/phone', {
+      method: 'PATCH', headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ phoneNumber: '+998901234567' })
+    });
+    assert.equal(attachedPhone.status, 200);
+    assert.equal((await attachedPhone.json()).data.phoneNumber, '+998901234567');
+    assert.equal((await post(origin, '/api/auth/login', { email: registration.email, password: registration.password })).status, 200);
   });
 }));
 
@@ -90,8 +98,8 @@ test('password reset is non-enumerating, one-use, and revokes every existing ses
     assert.equal(complete.status, 204);
     assert.match(complete.headers.get('set-cookie'), /Max-Age=0/);
     assert.equal((await fetch(origin + '/api/auth/me', { headers: { cookie: oldCookie } })).status, 401);
-    assert.equal((await post(origin, '/api/auth/login', { phoneNumber: registration.phoneNumber, password: registration.password })).status, 401);
-    assert.equal((await post(origin, '/api/auth/login', { phoneNumber: registration.phoneNumber, password: 'new-password' })).status, 200);
+    assert.equal((await post(origin, '/api/auth/login', { email: registration.email, password: registration.password })).status, 401);
+    assert.equal((await post(origin, '/api/auth/login', { email: registration.email, password: 'new-password' })).status, 200);
     assert.equal((await post(origin, '/api/auth/password-reset/complete', {
       resetToken, password: 'third-password', passwordConfirmation: 'third-password'
     })).status, 400);

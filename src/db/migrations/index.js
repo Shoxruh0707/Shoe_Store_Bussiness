@@ -6,6 +6,7 @@ const authorization=require('./0003-authorization-onboarding');
 const socialPublishing=require('./0004-social-publishing');
 const socialMessageSync=require('./0005-social-message-sync');
 const instagramAccounts=require('./0006-instagram-accounts');
+const optionalUserPhone=require('./0007-optional-user-phone');
 // Normalize line endings so Git's Windows checkout conversion cannot alter identity.
 const bytes = file => fs.readFileSync(file,'utf8').replace(/\r\n/g,'\n');
 module.exports=[{
@@ -32,4 +33,8 @@ module.exports=[{
   id:'0006-instagram-accounts',
   checksum:crypto.createHash('sha256').update(bytes(require.resolve('./0006-instagram-accounts'))).digest('hex'),
   up:instagramAccounts.up
+},{
+  id:'0007-optional-user-phone',
+  checksum:crypto.createHash('sha256').update(bytes(require.resolve('./0007-optional-user-phone'))).digest('hex'),
+  up:optionalUserPhone.up
 }];

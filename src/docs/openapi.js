@@ -38,7 +38,7 @@ const schemas = {
     editError: { type: 'string', nullable: true }, editedAt: { type: 'string', nullable: true }, editRetryCount: integer,
   }),
   Error: object({ success: { type: 'boolean', enum: [false] }, error: string, message: string }),
-  User: object({ id, fname: string, lname: string, email: { type: 'string', format: 'email', nullable: true }, emailVerifiedAt: { type: 'string', nullable: true }, phoneNumber: string, role: string }),
+  User: object({ id, fname: string, lname: string, email: { type: 'string', format: 'email', nullable: true }, emailVerifiedAt: { type: 'string', nullable: true }, phoneNumber: { type: 'string', nullable: true }, role: string }),
   Store: object({ id, storeName: string, storeRole: { type: 'string', enum: ['owner', 'manager', 'seller'] }, storeImage: { type: 'string', nullable: true }, description: { type: 'string', nullable: true }, telegramName: { type: 'string', nullable: true }, telegramLink: { type: 'string', nullable: true }, telegramId: { type: 'string', nullable: true }, instagram: { type: 'string', nullable: true } }),
   Session: object({ user: ref('User'), store: { type: 'object', nullable: true, properties: { id, storeName: string, storeRole: string, storeImage: { type: 'string', nullable: true } } } }),
   Image: object({ id, name: string, type: { type: 'string', enum: ['image/jpeg', 'image/png', 'image/webp', 'image/gif'] }, data: { type: 'string', description: 'Base64 image bytes or a data URL.' }, tempId: string, path: string }),
@@ -112,7 +112,7 @@ function add(method, path, operationId, tag, summary, options = {}) {
 }
 
 add('post', '/api/auth/signup', 'legacySignup', 'Authentication', 'Retired direct signup endpoint', { public: true, status: 410, schema: ref('Error') });
-const signupFields = object({ fname: { type: 'string', minLength: 1, maxLength: 20 }, lname: { type: 'string', minLength: 1, maxLength: 20 }, email: { type: 'string', format: 'email' }, phoneNumber: { type: 'string', pattern: '^\\+[1-9][0-9]{6,13}$' }, password: { type: 'string', format: 'password', minLength: 8, maxLength: 72 }, passwordConfirmation: { type: 'string', format: 'password' } }, ['fname', 'lname', 'email', 'phoneNumber', 'password', 'passwordConfirmation']);
+const signupFields = object({ fname: { type: 'string', minLength: 1, maxLength: 20 }, lname: { type: 'string', minLength: 1, maxLength: 20 }, email: { type: 'string', format: 'email' }, phoneNumber: { type: 'string', pattern: '^\\+[1-9][0-9]{6,13}$', nullable: true }, password: { type: 'string', format: 'password', minLength: 8, maxLength: 72 }, passwordConfirmation: { type: 'string', format: 'password' } }, ['fname', 'lname', 'email', 'password', 'passwordConfirmation']);
 add('post', '/api/auth/signup/start', 'startSignup', 'Authentication', 'Send the signup email code', { public: true, status: 202, schema: ref('ChallengeStarted'), requestBody: body(signupFields) });
 add('post', '/api/auth/signup/verify', 'verifySignup', 'Authentication', 'Verify signup and create the account', { public: true, status: 201, schema: ref('Session'), requestBody: body(ref('VerificationCode')) });
 add('post', '/api/auth/verification/resend', 'resendVerification', 'Authentication', 'Resend an active verification code', { public: true, status: 202, schema: ref('ChallengeStarted'), requestBody: body(object({ challengeId: { type: 'string', format: 'uuid' } }, ['challengeId'])) });
@@ -125,10 +125,11 @@ add('post', '/api/auth/signout-all', 'signoutAll', 'Authentication', 'Revoke eve
 
 add('post', '/api/auth/login', 'login', 'Authentication', 'Sign in with an existing account', {
   public: true, schema: ref('Session'),
-  description: 'Execute this first. The browser stores the HTTP-only session cookie and sends it on subsequent Try it out requests. Use your application phone number and password, not the Swagger page credentials.',
-  requestBody: body(object({ phoneNumber: { type: 'string', example: '+998901234567' }, password: { type: 'string', format: 'password', maxLength: 1024 } }, ['phoneNumber', 'password']), { phoneNumber: '+998901234567', password: 'your-account-password' }),
+  description: 'Execute this first. The browser stores the HTTP-only session cookie and sends it on subsequent Try it out requests. Sign in with the verified email address and password for your application account.',
+  requestBody: body(object({ email: { type: 'string', format: 'email', example: 'owner@example.com' }, password: { type: 'string', format: 'password', maxLength: 1024 } }, ['email', 'password']), { email: 'owner@example.com', password: 'your-account-password' }),
 });
-paths['/api/auth/login'].post.responses[401] = response(ref('Error'), 'Invalid phone number or password');
+paths['/api/auth/login'].post.responses[401] = response(ref('Error'), 'Invalid email or password');
+add('patch', '/api/auth/phone', 'setPhoneNumber', 'Authentication', 'Add or update the current account phone number', { requestBody: body(object({ phoneNumber: { type: 'string', pattern: '^\\+[1-9][0-9]{6,13}$' } }, ['phoneNumber'])), schema: envelope(object({ phoneNumber: string }, ['phoneNumber'])) });
 paths['/api/auth/login'].post.responses[200].headers = { 'Set-Cookie': { description: 'HTTP-only session cookie managed by the browser.', schema: string } };
 add('get', '/api/auth/me', 'currentSession', 'Authentication', 'Read your current user and store', { schema: ref('Session') });
 add('post', '/api/auth/signout', 'signout', 'Authentication', 'Clear the session cookie', { public: true, status: 204 });

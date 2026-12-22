@@ -18,7 +18,7 @@ async function withInventory(run, overrides = {}) {
  await withApp(app,async origin=>{
  const cookies=new Map();
  const login=async id=>{
-  const r=await fetch(origin+'/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({phoneNumber:'+1000000000'+id,password:'test-password'})});
+  const r=await fetch(origin+'/api/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({email:'user'+id+'@example.test',password:'test-password'})});
   const cookie=r.headers.get('set-cookie')?.split(';',1)[0];if(cookie)cookies.set(id,cookie);
   return {status:r.status,body:await r.json(),headers:r.headers};
  };

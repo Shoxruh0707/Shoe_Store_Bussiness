@@ -81,25 +81,23 @@ Owners connect their professional accounts using Profile → Integrations / Inst
 `POST /api/auth/signup` creates an account and a new store, with owner membership:
 
 ```json
-{"fname":"Shoxruh","lname":"Owner","phoneNumber":"+998901234567","password":"choose-a-strong-password","storeName":"My shoe store"}
+{"fname":"Shoxruh","lname":"Owner","email":"owner@example.com","password":"choose-a-strong-password","storeName":"My shoe store"}
 ```
 
-No existing session is required. Names must be 1-20 characters, store names 1-50,
-and phone numbers must use `+` followed by 7-14 digits (no spaces). Passwords must
-be at least 8 characters and at most 72 UTF-8 bytes. A successful signup returns
-`201` with `{user, store}` and signs you in using the same HTTP-only cookie as login.
-Duplicate phone numbers return `409`; invalid input returns `400`. Registration
-creates a seller with owner access to their own new store, never a global admin.
-The three database inserts are transactional and require no new schema migration.
+Signup verifies the user's email with a one-time code before creating the account.
+Phone number is optional and can be added later from Profile. Names must be 1-20
+characters and passwords must be at least 8 characters and at most 72 UTF-8 bytes.
+The verified signup response signs the user in with an HTTP-only session cookie.
+The new account is not attached to a store until onboarding creates one.
 
 In Swagger, execute signup first, then `GET /api/auth/me` or inventory endpoints.
 For subsequent sessions use login below. Deploy this change by updating the server
 checkout and running `docker compose up -d --build --no-deps backend`.
 
-`POST /api/auth/login` accepts JSON:
+`POST /api/auth/login` accepts a verified email and password:
 
 ```json
-{"phoneNumber":"+998901234567","password":"your-password"}
+{"email":"owner@example.com","password":"your-password"}
 ```
 
 The backend verifies the existing bcrypt password hash and returns the user and active store. A successful response sets a signed, HTTP-only `session` cookie. Send that cookie on protected API requests. Invalid users and passwords share one generic `401` response. `GET /api/auth/me` reads the session and `POST /api/auth/signout` clears it.
@@ -124,7 +122,7 @@ in the browser's login prompt. The same credentials protect `/api/openapi.json`
 and the Swagger UI assets. They grant documentation access only.
 
 To test protected endpoints, expand `POST /api/auth/login`, click **Try it out**,
-enter an existing application's `phoneNumber` and `password`, and click **Execute**.
+enter an existing application's verified `email` and `password`, and click **Execute**.
 Then execute `GET /api/auth/me` or another endpoint. Swagger runs on the API's
 origin, so the browser automatically sends the HTTP-only session cookie; no
 manual cookie entry in **Authorize** is needed. Store permissions still apply.

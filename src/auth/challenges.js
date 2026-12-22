@@ -88,12 +88,16 @@ function createChallengeService({ pool, mailer, clock = Date.now, randomInt = cr
     const fname = typeof input?.fname === 'string' ? input.fname.trim() : '';
     const lname = typeof input?.lname === 'string' ? input.lname.trim() : '';
     const email = normalizeEmail(input?.email);
-    const phoneNumber = normalizePhone(input?.phoneNumber);
+    const phoneNumber = input?.phoneNumber ? normalizePhone(input.phoneNumber) : null;
     const passwordCheck = validatePasswordPair(input?.password, input?.passwordConfirmation);
-    if (!fname || fname.length > 20 || !lname || lname.length > 20 || !email || !phoneNumber || !passwordCheck.valid) {
+    if (!fname || fname.length > 20 || !lname || lname.length > 20 || !email || (input?.phoneNumber && !phoneNumber) || !passwordCheck.valid) {
       throw failure(passwordCheck.error || 'INVALID_SIGNUP');
     }
-    const [existing] = await pool.execute('SELECT id FROM users WHERE email=? OR phone_number=? LIMIT 1', [email, phoneNumber]);
+    const [existing] = await pool.execute('SELECT id FROM users WHERE email=? LIMIT 1', [email]);
+    if (phoneNumber) {
+      const [phoneOwner] = await pool.execute('SELECT id FROM users WHERE phone_number=? LIMIT 1', [phoneNumber]);
+      if (phoneOwner.length) throw failure('ACCOUNT_EXISTS', 409);
+    }
     if (existing.length) throw failure('ACCOUNT_EXISTS', 409);
     const passwordHash = await bcrypt.hash(input.password, 12);
     return createChallenge({ purpose: 'signup', email, payload: { fname, lname, email, phoneNumber, passwordHash }, ip: context.ip });
