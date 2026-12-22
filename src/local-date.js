@@ -89,6 +89,11 @@ function databaseTimestamp(timestamp) {
   return `${formatParts(value.getUTCFullYear(), value.getUTCMonth() + 1, value.getUTCDate())} ${pad(value.getUTCHours())}:${pad(value.getUTCMinutes())}:${pad(value.getUTCSeconds())}`;
 }
 
+function localTimestamp(utcValue, timeZone) {
+  const { year, month, day, hour, minute, second } = zonedParts(Date.parse(utcValue.replace(' ', 'T') + 'Z'), timeZone);
+  return `${formatParts(year, month, day)} ${pad(hour)}:${pad(minute)}:${pad(second)}`;
+}
+
 function resolveLocalDateRange(value, timeZone, nowMs = Date.now()) {
   if (!isValidTimeZone(timeZone)) throw new RangeError('Invalid time zone');
   const date = value === undefined ? currentDate(nowMs, timeZone) : value;
@@ -107,4 +112,4 @@ function resolveLocalDateRange(value, timeZone, nowMs = Date.now()) {
   };
 }
 
-module.exports = { isValidTimeZone, resolveLocalDateRange };
+module.exports = { databaseTimestamp, isValidTimeZone, localTimestamp, resolveLocalDateRange };

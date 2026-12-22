@@ -1,6 +1,24 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { withInventory } = require('../support/inventory-app');
+const { withInventory, sale } = require('../support/inventory-app');
+
+test('new pair and box sales stay on the day they were sold in Tashkent', () =>
+  withInventory(async ({ request }) => {
+    const pair = await request(1, '/inventory/sold', 'POST', sale);
+    assert.equal(pair.status, 200, JSON.stringify(pair.body));
+    const box = await request(1, '/inventory/sold', 'POST', { ...sale, sale_type: 'box', box_stock_id: 1, pair_price: 100 });
+    assert.equal(box.status, 200, JSON.stringify(box.body));
+
+    const today = await request(1, '/sold-products?date=2026-10-17');
+    assert.equal(today.status, 200, JSON.stringify(today.body));
+    assert.deepEqual(today.body.data.items.map(({ saleType, soldAt }) => ({ saleType, soldAt })), [
+      { saleType: 'pair', soldAt: '2026-10-17 22:15:00' },
+      { saleType: 'box', soldAt: '2026-10-17 22:15:00' }
+    ]);
+    const tomorrow = await request(1, '/sold-products?date=2026-10-18');
+    assert.equal(tomorrow.status, 200, JSON.stringify(tomorrow.body));
+    assert.deepEqual(tomorrow.body.data.items, []);
+  }, { clock: () => Date.parse('2026-10-17T17:15:00.000Z') }));
 
 test('daily sales require authentication and reject invalid calendar dates', () =>
   withInventory(async ({ request }) => {

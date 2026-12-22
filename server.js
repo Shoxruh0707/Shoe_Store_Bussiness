@@ -2,7 +2,7 @@ const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
 const express = require("express");
-const { resolveLocalDateRange } = require("./src/local-date");
+const { databaseTimestamp, localTimestamp, resolveLocalDateRange } = require("./src/local-date");
 
 
 
@@ -11,7 +11,8 @@ function createApp({ pool, config = {}, clock = Date.now, uploads = {}, logger =
 const env = config;
 async function testConnection() { const connection = await pool.getConnection(); try { await connection.ping(); } finally { connection.release(); } }
 const app = express();
-app.set("trust proxy", 1);
+const lanMode = env.NODE_ENV === "development" && Boolean(env.OMBOR_LAN_APK);
+app.set("trust proxy", lanMode ? false : 1);
 function route(method, url, ...handlers) {
   app[method](url, ...handlers.map(handler => (request, response, next) => {
     try { Promise.resolve(handler(request, response, next)).catch(next); } catch (error) { next(error); }
@@ -63,6 +64,51 @@ const IMAGE_MIME_EXTENSIONS = {
   "image/gif": ".gif"
 };
 
+const { createTelegramClient } = require('./src/social/telegram');
+const { createTelegramConnections } = require('./src/social/telegram-connection');
+const { enqueueNewProduct, publishingHistory, retryFailedJob, createSocialPublisher } = require('./src/social/publisher');
+const { enqueueProductEdit, retryFailedEdit, createSocialEditor } = require('./src/social/editor');
+const { startSocialRuntime } = require('./src/social/runtime');
+const { instagramConfig, createInstagramClient } = require('./src/social/instagram-api');
+const { createInstagramAccounts } = require('./src/social/instagram-accounts');
+const { enqueueInstagramProduct, createInstagramPublishing, startInstagramRuntime } = require('./src/social/instagram-publishing');
+let instagram = null;
+try { instagram = instagramConfig(env); }
+catch { logger.error?.({ event: 'instagram_configuration_invalid' }); }
+const telegramBotUsername = String(env.TELEGRAM_BOT_USERNAME || '').trim().replace(/^@/, '');
+let telegram = services.telegram || null;
+if (!telegram && env.TELEGRAM_PUBLISHING_ENABLED === 'true') {
+  try {
+    if (!/^[a-zA-Z][a-zA-Z0-9_]{4,31}$/.test(telegramBotUsername)) throw new Error('Invalid bot username');
+    telegram = createTelegramClient({ token: env.TELEGRAM_BOT_TOKEN, username: telegramBotUsername });
+  } catch {
+    // A missing or malformed bot configuration must never prevent inventory startup.
+    logger.error?.({ event: 'telegram_configuration_invalid' });
+  }
+}
+const telegramConnections = createTelegramConnections({ pool, telegram, botUsername: telegram ? telegramBotUsername : null, clock });
+
+const publishingDependencies = { pool, telegram, uploadRoot: UPLOAD_DIR, logger,
+    async loadProducts(productId, storeId) {
+      const [variants] = await pool.execute('SELECT id FROM product_variant WHERE product_id=? AND store_id=? ORDER BY id', [productId, storeId]);
+      return (await Promise.all(variants.map(variant => fetchProduct(productId, storeId, variant.id)))).filter(Boolean);
+    }
+};
+const socialStarters = [];
+if (telegram && telegramBotUsername) {
+  const publisher = createSocialPublisher(publishingDependencies);
+  const editor = createSocialEditor(publishingDependencies);
+  socialStarters.push(() => startSocialRuntime({ pool, telegram, botUsername: telegramBotUsername, connections: telegramConnections, publisher, editor, logger }));
+}
+const instagramClient = instagram ? createInstagramClient(instagram) : null;
+const instagramAccounts = createInstagramAccounts({ pool, config: instagram, client: instagramClient, clock });
+const instagramPublishing = createInstagramPublishing({ ...publishingDependencies, config: instagram, client: instagramClient, accounts: instagramAccounts, clock });
+if (instagram) socialStarters.push(() => startInstagramRuntime(instagramPublishing, logger));
+if (socialStarters.length) app.locals.startSocialPublishing = () => {
+  const stops = socialStarters.map(start => start());
+  return async () => { await Promise.all(stops.map(stop => stop())); };
+};
+
 function cleanDomain(value) {
   return String(value || "")
     .replace(/^https?:\/\//i, "")
@@ -89,6 +135,26 @@ fs.mkdirSync(TEMP_UPLOAD_DIR, { recursive: true });
 app.use(express.json({ limit: "25mb" }));
 require("./src/docs/swagger").mountSwagger(app, env);
 app.use("/uploads", express.static(UPLOAD_DIR));
+
+if (lanMode) {
+  app.get("/", (_request, response) => {
+    response.set("Cache-Control", "no-store").send(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ombor Wi-Fi</title></head>
+<body><main><h1>Ombor Wi-Fi</h1>
+<p><a href="/download/ombor-wifi.apk">Download the Android APK</a></p>
+<p>Open the downloaded file to install it, then keep your phone on the same Wi-Fi as this PC.</p>
+</main></body></html>`);
+  });
+  app.get("/download/ombor-wifi.apk", (_request, response, next) => {
+    response.set("Cache-Control", "no-store");
+    response.type("application/vnd.android.package-archive");
+    response.download(env.OMBOR_LAN_APK, "Ombor-WiFi.apk", error => {
+      if (error) next(error);
+    });
+  });
+}
 
 app.use((request, response, next) => {
   const origin = request.get("Origin");
@@ -454,12 +520,21 @@ async function cleanupStaleTempUploads(maxAgeMs = 6 * 60 * 60 * 1000) {
   );
 }
 
-async function promoteTempImageFile(tempId) {
+async function promoteTempImageFile(tempId, copy = false) {
   const sourcePath = tempUploadFilePath(tempId);
   const extension = path.extname(sourcePath).toLowerCase();
   const fileName = `${Date.now()}-${crypto.randomUUID()}${extension}`;
   const destinationPath = path.join(UPLOAD_DIR, fileName);
-  await fs.promises.rename(sourcePath, destinationPath);
+  if (copy) {
+    try {
+      await fs.promises.copyFile(sourcePath, destinationPath, fs.constants.COPYFILE_EXCL);
+    } catch (error) {
+      if (error.code === "ENOENT") throw imageWriteError("Vaqtinchalik rasm topilmadi.");
+      throw error;
+    }
+  } else {
+    await fs.promises.rename(sourcePath, destinationPath);
+  }
   return `/uploads/${fileName}`;
 }
 
@@ -512,14 +587,14 @@ function imageWriteError(message) {
   return Object.assign(new Error(message), { expose: true, statusCode: 400 });
 }
 
-async function saveProductImages(connection, variantId, images, startOrder, fileChanges) {
+async function saveProductImages(connection, variantId, images, startOrder, fileChanges, { copyTemp = false } = {}) {
   const savedImages = [];
 
   for (let index = 0; index < images.length; index += 1) {
     const image = images[index];
     if (!image.data && !image.tempId) continue;
 
-    const imagePath = image.tempId ? await promoteTempImageFile(image.tempId) : await saveImageFile(image);
+    const imagePath = image.tempId ? await promoteTempImageFile(image.tempId, copyTemp) : await saveImageFile(image);
     fileChanges.createdPaths.push(imagePath);
 
     const sortOrder = startOrder + index;
@@ -1123,6 +1198,7 @@ async function openBoxStock(boxStockId, storeId = defaultStoreId) {
     await addInventoryRows(connection, boxStock.productVariantId, inventory, storeId);
     await connection.execute("UPDATE product_variant SET updated_at = NOW() WHERE id = ?", [boxStock.productVariantId]);
 
+    await enqueueProductEdit(connection, storeId, boxStock.productId);
     await connection.commit();
     return {
       productVariantId: boxStock.productVariantId,
@@ -1319,8 +1395,13 @@ async function fetchProduct(id, storeId = defaultStoreId, variantId = null) {
     [product.variantId, storeId]
   );
   const [imageRows] = await pool.execute(
-    "SELECT id, image_path AS path FROM product_images WHERE product_variant_id = ? ORDER BY sort_order, id",
-    [product.variantId]
+    `SELECT id, image_path AS path
+     FROM product_images
+     WHERE product_variant_id = (
+       SELECT MIN(id) FROM product_variant WHERE product_id = ? AND store_id = ?
+     )
+     ORDER BY sort_order, id`,
+    [id, storeId]
   );
   const [boxStockRows] = await pool.execute(
     "SELECT id, size_range AS sizeRange, quantity FROM box_stock WHERE product_variant_id = ? AND store_id = ? AND quantity > 0 ORDER BY id",
@@ -1584,6 +1665,105 @@ route("get", "/api/health", async (request, response) => {
   }
 });
 
+route("get", "/api/integrations/telegram", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
+  apiData(response, await telegramConnections.status(currentStoreId(request)));
+});
+
+route("post", "/api/integrations/telegram/connect", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
+  const challenge = await telegramConnections.start(currentStoreId(request), request.user.id, request.body?.channel);
+  apiData(response, challenge, 201);
+});
+
+route("patch", "/api/integrations/telegram", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
+  if (typeof request.body?.autoPublish !== 'boolean') return apiMessage(response, 'autoPublish must be a boolean.', 400);
+  await telegramConnections.setAutoPublish(currentStoreId(request), request.body.autoPublish);
+  apiData(response, await telegramConnections.status(currentStoreId(request)));
+});
+
+route("delete", "/api/integrations/telegram", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
+  await telegramConnections.disconnect(currentStoreId(request));
+  apiData(response, await telegramConnections.status(currentStoreId(request)));
+});
+
+route("get", "/api/integrations/telegram/jobs", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
+  apiData(response, await publishingHistory(pool, currentStoreId(request)));
+});
+
+route("post", "/api/integrations/telegram/jobs/:id/retry", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
+  const jobId = positiveId(request.params.id);
+  if (!jobId) return apiMessage(response, 'Invalid publication ID.', 400);
+  await retryFailedJob(pool, currentStoreId(request), jobId, request.body?.confirmNotPublished === true);
+  apiData(response, { queued: true });
+});
+
+route("post", "/api/integrations/telegram/jobs/:id/retry-edit", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
+  const jobId = positiveId(request.params.id);
+  if (!jobId) return apiMessage(response, 'Invalid publication ID.', 400);
+  await retryFailedEdit(pool, currentStoreId(request), jobId);
+  apiData(response, { queued: true });
+});
+
+route("get", "/api/integrations/instagram", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
+  apiData(response, await instagramAccounts.status(currentStoreId(request)));
+});
+
+route("post", "/api/integrations/instagram/connect", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
+  const accountId = request.body?.accountId == null ? null : positiveId(request.body.accountId);
+  if (request.body?.accountId != null && !accountId) return apiMessage(response, 'Invalid Instagram account.', 400);
+  apiData(response, await instagramAccounts.start(currentStoreId(request), request.user.id, request.user.sessionVersion, accountId));
+});
+
+route("get", "/api/integrations/instagram/callback", async (request, response) => {
+  response.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" });
+  let connected = false;
+  try { connected = await instagramAccounts.callback(request.query); }
+  catch { /* The store-scoped status endpoint provides the sanitized failure. */ }
+  const message = connected ? 'Instagram ulandi. Ombor ilovasiga qayting.' : 'Instagram ulanmagan. Ombor ilovasiga qaytib, qayta urinib ko‘ring.';
+  response.status(connected ? 200 : 400).type('html').send(`<!doctype html><html lang="uz"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Ombor · Instagram</title><body style="background:#101a17;color:#f0f5f1;font:18px system-ui;padding:32px"><h1>Instagram</h1><p>${message}</p></body></html>`);
+});
+
+route("patch", "/api/integrations/instagram/accounts/:id", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
+  const accountId = positiveId(request.params.id);
+  if (!accountId || typeof request.body?.autoPublish !== 'boolean') return apiMessage(response, 'Invalid Instagram account or publishing preference.', 400);
+  await instagramAccounts.setAutoPublish(currentStoreId(request), request.user.id, accountId, request.body.autoPublish);
+  apiData(response, await instagramAccounts.status(currentStoreId(request)));
+});
+
+route("delete", "/api/integrations/instagram/accounts/:id", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
+  const accountId = positiveId(request.params.id);
+  if (!accountId) return apiMessage(response, 'Invalid Instagram account.', 400);
+  await instagramAccounts.disconnect(currentStoreId(request), request.user.id, accountId);
+  apiData(response, await instagramAccounts.status(currentStoreId(request)));
+});
+
+route("get", "/api/integrations/instagram/draft/:id", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
+  const productId = positiveId(request.params.id);
+  if (!productId) return apiMessage(response, 'Invalid product.', 400);
+  apiData(response, { ...await instagramPublishing.draft(currentStoreId(request), productId), requestKey: crypto.randomUUID() });
+});
+
+route("get", "/api/integrations/instagram/jobs", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
+  apiData(response, await instagramPublishing.history(currentStoreId(request)));
+});
+
+route("post", "/api/integrations/instagram/jobs", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
+  apiData(response, await instagramPublishing.create(currentStoreId(request), request.user.id, request.body), 201);
+});
+
+route("post", "/api/integrations/instagram/jobs/:id/cancel", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
+  const jobId = positiveId(request.params.id);
+  if (!jobId) return apiMessage(response, 'Invalid publication ID.', 400);
+  await instagramPublishing.cancel(currentStoreId(request), jobId);
+  apiData(response, { cancelled: true });
+});
+
+route("post", "/api/integrations/instagram/jobs/:id/retry", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
+  const jobId = positiveId(request.params.id);
+  if (!jobId) return apiMessage(response, 'Invalid publication ID.', 400);
+  await instagramPublishing.retry(currentStoreId(request), jobId, request.body?.confirmNotPublished === true);
+  apiData(response, { queued: true });
+});
+
 route("get", "/api/meta", requireAuth, requireStoreOwner, async (_request, response, next) => {
   try {
     const [colours] = await pool.execute("SELECT colour_name AS colour FROM colours ORDER BY colour_name");
@@ -1634,6 +1814,7 @@ route("post", "/api/inventory/sold", requireAuth, requireStoreOwner, async (requ
   }
 
   const sale = validation.sale;
+  const soldAt = databaseTimestamp(clock());
   const storeId = currentStoreId(request);
   const connection = await pool.getConnection();
 
@@ -1668,9 +1849,9 @@ route("post", "/api/inventory/sold", requireAuth, requireStoreOwner, async (requ
 
       await connection.execute(
         `INSERT INTO sold_products_box
-           (store_id, seller_user_id, box_stock_id, quantity, sold_price, landing_price)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [storeId, saleUserId, boxStock.id, sale.quantity, sale.boxPrice, landingPrice]
+           (store_id, seller_user_id, box_stock_id, quantity, sold_price, landing_price, sold_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [storeId, saleUserId, boxStock.id, sale.quantity, sale.boxPrice, landingPrice, soldAt]
       );
 
       await connection.execute("UPDATE box_stock SET quantity = ?, updated_at = NOW() WHERE id = ?", [
@@ -1679,6 +1860,7 @@ route("post", "/api/inventory/sold", requireAuth, requireStoreOwner, async (requ
       ]);
       await connection.execute("UPDATE product_variant SET updated_at = NOW() WHERE id = ?", [boxStock.productVariantId]);
       await connection.execute("UPDATE products SET updated_at = NOW() WHERE id = ?", [boxStock.productId]);
+      await enqueueProductEdit(connection, storeId, boxStock.productId);
       await connection.commit();
 
       response.json({
@@ -1793,9 +1975,9 @@ route("post", "/api/inventory/sold", requireAuth, requireStoreOwner, async (requ
     for (let index = 0; index < sale.quantity; index += 1) {
       await connection.execute(
         `INSERT INTO sold_products_pair
-           (store_id, seller_user_id, product_variant_id, size, sold_price, landing_price)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [storeId, saleUserId, saleMatch.productVariantId, sale.size, sale.soldPrice, saleMatch.landingPrice]
+           (store_id, seller_user_id, product_variant_id, size, sold_price, landing_price, sold_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [storeId, saleUserId, saleMatch.productVariantId, sale.size, sale.soldPrice, saleMatch.landingPrice, soldAt]
       );
     }
 
@@ -1811,6 +1993,7 @@ route("post", "/api/inventory/sold", requireAuth, requireStoreOwner, async (requ
 
     await connection.execute("UPDATE product_variant SET updated_at = NOW() WHERE id = ?", [saleMatch.productVariantId]);
     await connection.execute("UPDATE products SET updated_at = NOW() WHERE id = ?", [saleMatch.productId]);
+    await enqueueProductEdit(connection, storeId, saleMatch.productId);
     await connection.commit();
 
     response.json({
@@ -1939,6 +2122,7 @@ route("get", "/api/sold-products", requireAuth, requireStoreOwner, async (reques
         }
         return {
           ...item,
+          soldAt: localTimestamp(row.soldAt, appTimeZone),
           quantity,
           soldPrice,
           landingPrice: canViewLandingPrice(request) ? landingPrice : null,
@@ -2014,6 +2198,7 @@ route("post", "/api/sold-products/:id/cancel", requireAuth, requireStoreOwner, a
       );
       await connection.execute("UPDATE product_variant SET updated_at = NOW() WHERE id = ?", [sale.productVariantId]);
       await connection.execute("UPDATE products SET updated_at = NOW() WHERE id = ?", [sale.productId]);
+      await enqueueProductEdit(connection, storeId, sale.productId);
       await connection.commit();
 
       apiData(response, { id: request.params.id, isCancelled: true, restoredQuantity: 1 });
@@ -2058,6 +2243,7 @@ route("post", "/api/sold-products/:id/cancel", requireAuth, requireStoreOwner, a
     await connection.execute("UPDATE sold_products_box SET isCancelled = TRUE WHERE id = ?", [sale.id]);
     await connection.execute("UPDATE product_variant SET updated_at = NOW() WHERE id = ?", [sale.productVariantId]);
     await connection.execute("UPDATE products SET updated_at = NOW() WHERE id = ?", [sale.productId]);
+    await enqueueProductEdit(connection, storeId, sale.productId);
     await connection.commit();
 
     apiData(response, { id: request.params.id, isCancelled: true, restoredQuantity: Number(sale.quantity || 0) });
@@ -2180,6 +2366,10 @@ route("post", "/api/products/prices", requireAuth, requireStoreOwner, requireSto
       return;
     }
 
+    if (data.sellingPrice !== undefined) {
+      const [articles] = await connection.execute('SELECT DISTINCT p.id FROM products p JOIN product_variant pv ON pv.product_id=p.id WHERE p.art_no=? AND pv.store_id=?', [data.artNo, storeId]);
+      for (const article of articles) await enqueueProductEdit(connection, storeId, article.id);
+    }
     await connection.commit();
     apiData(response, {
       artNo: data.artNo,
@@ -2241,6 +2431,7 @@ route("put", "/api/products/:id/pair-inventory", requireAuth, requireStoreOwner,
     await writeInventoryRows(connection, existing.variantId, inventory, storeId);
     await connection.execute("UPDATE product_variant SET updated_at = NOW() WHERE id = ?", [existing.variantId]);
     await connection.execute("UPDATE products SET updated_at = NOW() WHERE id = ?", [existing.productId]);
+    await enqueueProductEdit(connection, storeId, existing.productId);
     await connection.commit();
 
     apiData(response, productForClient(request, await fetchProduct(existing.productId, storeId, existing.variantId)));
@@ -2329,6 +2520,7 @@ route("put", "/api/products/:id/box-stock", requireAuth, requireStoreOwner, requ
 
     await connection.execute("UPDATE product_variant SET updated_at = NOW() WHERE id = ?", [existing.variantId]);
     await connection.execute("UPDATE products SET updated_at = NOW() WHERE id = ?", [existing.productId]);
+    await enqueueProductEdit(connection, storeId, existing.productId);
     await connection.commit();
 
     apiData(response, productForClient(request, await fetchProduct(existing.productId, storeId, existing.variantId)));
@@ -2428,6 +2620,7 @@ route("post", "/api/stock-additions/:id/cancel", requireAuth, requireStoreOwner,
     await connection.execute("UPDATE stock_additions SET isCancelled = TRUE WHERE id = ?", [addition.id]);
     await connection.execute("UPDATE product_variant SET updated_at = NOW() WHERE id = ?", [addition.variantId]);
     await connection.execute("UPDATE products SET updated_at = NOW() WHERE id = ?", [addition.productId]);
+    await enqueueProductEdit(connection, storeId, addition.productId);
     await connection.commit();
 
     apiData(response, {
@@ -2552,106 +2745,127 @@ route("get", "/api/products/:id", requireAuth, requireStoreOwner, async (request
 });
 
 route("post", "/api/products", requireAuth, requireStoreOwner, requireStoreManager, async (request, response, next) => {
-  const validation = validateProductPayload(request.body);
-  if (validation.error) {
-    apiMessage(response, validation.error, 400);
-    return;
+  const payload = request.body ?? {};
+  const batch = Object.hasOwn(payload, "variants");
+  const variants = batch ? payload.variants : [payload];
+  if (!Array.isArray(variants) || !variants.length || variants.length > 50) {
+    return apiMessage(response, "Enter between 1 and 50 variants.", 400);
   }
 
-  const data = validation.product;
+  const validated = variants.map((variant) => validateProductPayload({
+    ...payload,
+    colour: typeof variant?.colour === "string" ? variant.colour : "",
+    material: typeof variant?.material === "string" ? variant.material : ""
+  }));
+  const invalid = validated.find((entry) => entry.error);
+  if (invalid) return apiMessage(response, invalid.error, 400);
+
   const storeId = currentStoreId(request);
   const actingUserId = request.user?.id || null;
   const connection = await pool.getConnection();
   const fileChanges = { createdPaths: [], obsoletePaths: [] };
-  let committed = false;
+  const results = [];
+  const seen = new Set();
+  const newStoreArticles = new Set();
 
   try {
     await connection.beginTransaction();
-
     const brandId = await getOrCreateLookup(connection, "brands", "id", "brand_name", defaultBrandName);
-    const typeId = await getOrCreateLookup(connection, "shoe_type", "id", "type", data.type);
-    const colourId = await getOrCreateLookup(connection, "colours", "id", "colour_name", data.colour);
-    const materialId = await getOrCreateLookup(connection, "materials", "id", "material_type", data.material);
-    const existing = await findMatchingProductVariant(connection, data, colourId, materialId, storeId);
+    const typeId = await getOrCreateLookup(connection, "shoe_type", "id", "type", validated[0].product.type);
 
-    if (existing) {
-      await connection.execute(
-        "UPDATE product_variant SET price = ?, landing_price = ?, updated_at = NOW() WHERE id = ?",
-        [data.price, data.landingPrice, existing.variantId]
-      );
-      const stockChange = await addStockRowsForProduct(connection, existing.variantId, data.inventory, storeId, data.boxQuantity);
-      await recordStockAddition(connection, existing.variantId, storeId, actingUserId, stockChange);
-      const [[order]] = await connection.execute(
-        "SELECT COALESCE(MAX(sort_order), -1) + 1 AS nextOrder FROM product_images WHERE product_variant_id = ?",
-        [existing.variantId]
-      );
-      await saveProductImages(connection, existing.variantId, data.images, Number(order.nextOrder), fileChanges);
-      await connection.execute("UPDATE products SET updated_at = NOW() WHERE id = ?", [existing.productId]);
-      await connection.commit();
-      committed = true;
+    for (const [variantIndex, { product: data }] of validated.entries()) {
+      const colourId = await getOrCreateLookup(connection, "colours", "id", "colour_name", data.colour);
+      const materialId = await getOrCreateLookup(connection, "materials", "id", "material_type", data.material);
+      const pair = `${colourId}:${materialId}`;
+      if (seen.has(pair)) {
+        throw Object.assign(new Error("duplicateVariant"), { expose: true, statusCode: 400 });
+      }
+      seen.add(pair);
 
-      const updatedProduct = await fetchProduct(existing.productId, storeId, existing.variantId);
-      apiData(response, {
-        ...updatedProduct,
-        inventoryIncremented: true
-      });
-      return;
+      const existing = await findMatchingProductVariant(connection, data, colourId, materialId, storeId);
+      let productId;
+      let variantId;
+      let imageOrder = 0;
+      let stockChange;
+
+      if (existing) {
+        ({ productId, variantId } = existing);
+        await connection.execute(
+          "UPDATE product_variant SET price = ?, landing_price = ?, updated_at = NOW() WHERE id = ?",
+          [data.price, data.landingPrice, variantId]
+        );
+        stockChange = await addStockRowsForProduct(connection, variantId, data.inventory, storeId, data.boxQuantity);
+        const [[order]] = await connection.execute(
+          "SELECT COALESCE(MAX(sort_order), -1) + 1 AS nextOrder FROM product_images WHERE product_variant_id = ?",
+          [variantId]
+        );
+        imageOrder = Number(order.nextOrder);
+        await connection.execute("UPDATE products SET updated_at = NOW() WHERE id = ?", [productId]);
+      } else {
+        const existingProduct = await findProductByArtNo(connection, data.artNo);
+        if (existingProduct) {
+          productId = existingProduct.productId;
+          await connection.execute(
+            "UPDATE products SET name = ?, type_id = ?, updated_at = NOW() WHERE id = ?",
+            [data.name || data.artNo, typeId, productId]
+          );
+        } else {
+          const [insert] = await connection.execute(
+            "INSERT INTO products (art_no, name, brand_id, type_id, created_at, updated_at) VALUES (?, ?, ?, ?, NOW(), NOW())",
+            [data.artNo, data.name || data.artNo, brandId, typeId]
+          );
+          productId = insert.insertId;
+        }
+        const [[previousVariant]] = await connection.execute(
+          'SELECT id FROM product_variant WHERE product_id=? AND store_id=? LIMIT 1',
+          [productId, storeId]
+        );
+        if (!previousVariant) newStoreArticles.add(productId);
+        const [insert] = await connection.execute(
+          "INSERT INTO product_variant (product_id, store_id, colour_id, material_id, price, landing_price, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())",
+          [productId, storeId, colourId, materialId, data.price, data.landingPrice]
+        );
+        variantId = insert.insertId;
+        await writeProductSeasons(connection, productId, data.seasons);
+        stockChange = await writeStockRowsForProduct(connection, variantId, data.inventory, storeId, data.boxQuantity);
+      }
+
+      await recordStockAddition(connection, variantId, storeId, actingUserId, stockChange);
+      // Photos belong to the article, not to an individual colour/material
+      // variant. Store the submitted set only on the first variant; reads for
+      // every variant resolve that same canonical image set.
+      if (variantIndex === 0) {
+        await saveProductImages(connection, variantId, data.images, imageOrder, fileChanges, { copyTemp: true });
+      }
+      results.push({ productId, variantId, inventoryIncremented: Boolean(existing) });
     }
 
-    const existingProduct = await findProductByArtNo(connection, data.artNo);
-    if (existingProduct) {
-      const [variantInsert] = await connection.execute(
-        "INSERT INTO product_variant (product_id, store_id, colour_id, material_id, price, landing_price, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())",
-        [existingProduct.productId, storeId, colourId, materialId, data.price, data.landingPrice]
-      );
-
-      await connection.execute(
-        `UPDATE products
-         SET name = ?, type_id = ?, updated_at = NOW()
-         WHERE id = ?`,
-        [data.name || data.artNo, typeId, existingProduct.productId]
-      );
-      await writeProductSeasons(connection, existingProduct.productId, data.seasons);
-      const stockChange = await writeStockRowsForProduct(connection, variantInsert.insertId, data.inventory, storeId, data.boxQuantity);
-      await recordStockAddition(connection, variantInsert.insertId, storeId, actingUserId, stockChange);
-      await saveProductImages(connection, variantInsert.insertId, data.images, 0, fileChanges);
-      await connection.commit();
-      committed = true;
-
-      const createdProduct = await fetchProduct(existingProduct.productId, storeId, variantInsert.insertId);
-      apiData(response, createdProduct, 201);
-      return;
+    for (const productId of newStoreArticles) {
+      await enqueueNewProduct(connection, storeId, productId);
+      await enqueueInstagramProduct(connection, instagram, storeId, productId);
     }
-
-    const [productInsert] = await connection.execute(
-      `INSERT INTO products (art_no, name, brand_id, type_id, created_at, updated_at)
-       VALUES (?, ?, ?, ?, NOW(), NOW())`,
-      [data.artNo, data.name || data.artNo, brandId, typeId]
-    );
-
-    const [variantInsert] = await connection.execute(
-      "INSERT INTO product_variant (product_id, store_id, colour_id, material_id, price, landing_price, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, NOW(), NOW())",
-      [productInsert.insertId, storeId, colourId, materialId, data.price, data.landingPrice]
-    );
-
-    await writeProductSeasons(connection, productInsert.insertId, data.seasons);
-    const stockChange = await writeStockRowsForProduct(connection, variantInsert.insertId, data.inventory, storeId, data.boxQuantity);
-    await recordStockAddition(connection, variantInsert.insertId, storeId, actingUserId, stockChange);
-    await saveProductImages(connection, variantInsert.insertId, data.images, 0, fileChanges);
+    for (const productId of new Set(results.map(result => result.productId))) {
+      if (!newStoreArticles.has(productId)) await enqueueProductEdit(connection, storeId, productId);
+    }
     await connection.commit();
-    committed = true;
-
-    const createdProduct = await fetchProduct(productInsert.insertId, storeId, variantInsert.insertId);
-    apiData(response, createdProduct, 201);
   } catch (error) {
-    if (!committed) {
-      await connection.rollback();
-      await cleanupUploadedImageFiles(fileChanges.createdPaths);
-    }
-    next(error);
+    await connection.rollback();
+    await cleanupUploadedImageFiles(fileChanges.createdPaths);
+    return next(error);
   } finally {
     connection.release();
   }
+
+  const tempIds = new Set(validated[0].product.images.map((image) => image.tempId).filter(Boolean));
+  for (const tempId of tempIds) {
+    await deleteTempImageFile(tempId).catch((error) => logger.error(error));
+  }
+  const products = await Promise.all(results.map(async ({ productId, variantId, inventoryIncremented }) => {
+    const product = await fetchProduct(productId, storeId, variantId);
+    return inventoryIncremented ? { ...product, inventoryIncremented } : product;
+  }));
+  const status = results.every((result) => result.inventoryIncremented) ? 200 : 201;
+  apiData(response, batch ? { variants: products } : products[0], status);
 });
 
 route("put", "/api/products/:id", requireAuth, requireStoreOwner, requireStoreManager, async (request, response, next) => {
@@ -2699,7 +2913,14 @@ route("put", "/api/products/:id", requireAuth, requireStoreOwner, requireStoreMa
     );
 
     await writeProductSeasons(connection, productId, data.seasons);
-    if (data.imagesProvided) await replaceProductImages(connection, variantId, data.images, fileChanges);
+    if (data.imagesProvided) {
+      const [[canonicalImageVariant]] = await connection.execute(
+        "SELECT id FROM product_variant WHERE product_id = ? AND store_id = ? ORDER BY id LIMIT 1",
+        [productId, storeId]
+      );
+      await replaceProductImages(connection, canonicalImageVariant?.id || variantId, data.images, fileChanges);
+    }
+    await enqueueProductEdit(connection, storeId, productId);
     await connection.commit();
     committed = true;
     await cleanupUploadedImageFiles(fileChanges.obsoletePaths);
@@ -2735,6 +2956,7 @@ route("delete", "/api/products/:id", requireAuth, requireStoreOwner, requireStor
       deletedRows += deleted.affectedRows;
     }
 
+    if (deletedRows) await enqueueProductEdit(connection, currentStoreId(request), productId);
     await connection.commit();
 
     if (!deletedRows) {
@@ -2766,6 +2988,11 @@ module.exports = { createApp };
 if (require.main === module) {
   require("dotenv").config();
   const { readConfig } = require("./src/config");
+  const lanMode = process.env.NODE_ENV === "development" && process.env.OMBOR_LAN_APK;
+  if (lanMode && !["localhost", "127.0.0.1", "::1"].includes(process.env.DB_HOST || "127.0.0.1")) {
+    console.error("Ombor Wi-Fi requires a database on this PC.");
+    process.exit(1);
+  }
   const { pool } = require("./src/db");
   const { startServer } = require("./src/runtime");
   const uploads = { rootDir: path.join(__dirname, "public", "uploads"), tempDir: path.join(__dirname, "public", "uploads", "temp") };
@@ -2775,5 +3002,9 @@ if (require.main === module) {
   }).then(({server, close}) => {
     console.log("Inventory app listening on port " + server.address().port);
     for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => close().then(() => process.exit(0)).catch(() => process.exit(1)));
-  }).catch(() => { console.error("Backend startup failed; check database and configuration."); process.exitCode = 1; });
+  }).catch(error => {
+    if (lanMode && error.code) console.error("Ombor Wi-Fi startup error:", error.code);
+    console.error("Backend startup failed; check database and configuration.");
+    process.exitCode = 1;
+  });
 }

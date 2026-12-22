@@ -16,6 +16,27 @@ const manager = 'Requires an active store membership and admin, owner, or manage
 const member = 'Requires an authenticated admin or seller with an active store membership.';
 
 const schemas = {
+  TelegramConnection: object({
+    configured: { type: 'boolean' }, botUsername: { type: 'string', nullable: true },
+    connection: { nullable: true, ...object({ chatId: string, username: { type: 'string', nullable: true }, title: string, autoPublish: { type: 'boolean' }, connectedAt: { type: 'string', nullable: true } }) },
+    verification: { nullable: true, ...object({ status: { type: 'string', enum: ['pending', 'failed'] }, expiresAt: string, error: { type: 'string', nullable: true } }) },
+  }),
+  InstagramConnection: object({ configured: { type: 'boolean' }, accounts: array(object({ id, username: string,
+    accountType: { type: 'string', nullable: true }, status: { type: 'string', enum: ['connected','expired','disconnected'] },
+    connectedAt: string, expiresAt: { type: 'string', nullable: true }, autoPublish: { type: 'boolean' } })),
+    authorization: { nullable: true, ...object({ status: string, error: { type: 'string', nullable: true }, expiresAt: string }) } }),
+  InstagramPost: object({ id, accountId: id, username: string, productId: { ...id, nullable: true }, productName: string,
+    imagePath: { type: 'string', nullable: true }, status: { type: 'string', enum: ['pending','processing','published','failed','cancelled'] },
+    caption: string, scheduledAt: string, createdAt: string, publishedAt: { type: 'string', nullable: true }, retryCount: integer,
+    uncertain: { type: 'boolean' }, externalPostId: { type: 'string', nullable: true }, permalink: { type: 'string', nullable: true }, errorMessage: { type: 'string', nullable: true } }),
+  SocialPublication: object({
+    id, productId: { ...id, nullable: true }, productName: string, imagePath: { type: 'string', nullable: true },
+    platform: { type: 'string', enum: ['telegram', 'instagram'] }, status: { type: 'string', enum: ['pending', 'processing', 'published', 'failed'] },
+    createdAt: string, publishedAt: { type: 'string', nullable: true }, errorMessage: { type: 'string', nullable: true },
+    retryCount: integer, uncertain: { type: 'boolean' }, externalPostId: { type: 'string', nullable: true },
+    editStatus: { type: 'string', nullable: true, enum: ['pending', 'processing', 'synced', 'warning', 'failed'] },
+    editError: { type: 'string', nullable: true }, editedAt: { type: 'string', nullable: true }, editRetryCount: integer,
+  }),
   Error: object({ success: { type: 'boolean', enum: [false] }, error: string, message: string }),
   User: object({ id, fname: string, lname: string, email: { type: 'string', format: 'email', nullable: true }, emailVerifiedAt: { type: 'string', nullable: true }, phoneNumber: string, role: string }),
   Store: object({ id, storeName: string, storeRole: { type: 'string', enum: ['owner', 'manager', 'seller'] }, storeImage: { type: 'string', nullable: true }, description: { type: 'string', nullable: true }, telegramName: { type: 'string', nullable: true }, telegramLink: { type: 'string', nullable: true }, telegramId: { type: 'string', nullable: true }, instagram: { type: 'string', nullable: true } }),
@@ -115,6 +136,57 @@ add('get', '/api/auth/store-invitations', 'listMyStoreInvitations', 'Store acces
 add('post', '/api/auth/store-invitations/{id}/accept', 'acceptStoreInvitation', 'Store access', 'Accept a pending invitation', { parameters: [param()], schema: envelope(object({ accepted: { type: 'boolean' }, storeId: id, store: ref('Store') })) });
 add('post', '/api/auth/store-invitations/{id}/reject', 'rejectStoreInvitation', 'Store access', 'Reject a pending invitation', { parameters: [param()], schema: envelope(object({ accepted: { type: 'boolean', enum: [false] } })) });
 add('get', '/api/health', 'health', 'System', 'Check database connectivity', { public: true, schema: object({ ok: { type: 'boolean' } }) });
+add('get', '/api/integrations/telegram', 'telegramConnectionStatus', 'Integrations', 'Read the store Telegram connection', { description: 'Owner only.', schema: envelope(ref('TelegramConnection')) });
+add('post', '/api/integrations/telegram/connect', 'telegramConnectionStart', 'Integrations', 'Verify a channel and generate a one-time Telegram bot link', {
+  description: 'Owner only. Open the returned link from a Telegram account that administers the channel.', status: 201,
+  requestBody: body(object({ channel: string }, ['channel']), { channel: '@example_store' }),
+  schema: envelope(object({ verificationUrl: string, expiresAt: string })),
+});
+add('patch', '/api/integrations/telegram', 'telegramAutoPublish', 'Integrations', 'Enable or disable publishing new products', {
+  description: 'Owner only.', requestBody: body(object({ autoPublish: { type: 'boolean' } }, ['autoPublish'])), schema: envelope(ref('TelegramConnection')),
+});
+add('delete', '/api/integrations/telegram', 'telegramDisconnect', 'Integrations', 'Disconnect the store Telegram channel', { description: 'Owner only.', schema: envelope(ref('TelegramConnection')) });
+add('get', '/api/integrations/telegram/jobs', 'telegramPublishingHistory', 'Integrations', 'Read recent store publications', { description: 'Owner only.', schema: envelope(object({ items: array(ref('SocialPublication')) })) });
+add('post', '/api/integrations/telegram/jobs/{id}/retry', 'telegramPublishingRetry', 'Integrations', 'Retry a failed publication', {
+  description: 'Owner only. If delivery is uncertain, verify that the pending message is absent from the original channel before confirming retry.',
+  parameters: [param()], requestBody: body(object({ confirmNotPublished: { type: 'boolean' } })), schema: envelope(object({ queued: { type: 'boolean' } })),
+});
+add('post', '/api/integrations/telegram/jobs/{id}/retry-edit', 'telegramEditRetry', 'Integrations', 'Retry a failed in-place Telegram edit', {
+  description: 'Owner only. Keeps the original message IDs.', parameters: [param()], schema: envelope(object({ queued: { type: 'boolean' } })),
+});
+add('get', '/api/integrations/instagram', 'instagramStatus', 'Integrations', 'Read store Instagram publishing configuration', {
+  description: 'Owner only. Credentials are never returned.', schema: envelope(ref('InstagramConnection'))
+});
+add('post', '/api/integrations/instagram/connect', 'instagramConnect', 'Integrations', 'Start Instagram Login authorization', {
+  description: 'Owner only. The optional account ID is Ombor’s internal social account ID for reauthorization.', requestBody: body(object({ accountId: id })),
+  schema: envelope(object({ authorizationUrl: string, expiresAt: string }))
+});
+add('get', '/api/integrations/instagram/callback', 'instagramCallback', 'Integrations', 'Instagram Login callback', {
+  public: true, parameters: [query('state'), query('code'), query('error')], schema: string
+});
+for (const status of [200, 400]) paths['/api/integrations/instagram/callback'].get.responses[status] = { description: 'Return to the Ombor app', content: { 'text/html': { schema: string } } };
+add('patch', '/api/integrations/instagram/accounts/{id}', 'instagramAutoPublish', 'Integrations', 'Set account automatic publishing', {
+  parameters: [param()], requestBody: body(object({ autoPublish: { type: 'boolean' } }, ['autoPublish'])), schema: envelope(ref('InstagramConnection'))
+});
+add('delete', '/api/integrations/instagram/accounts/{id}', 'instagramDisconnect', 'Integrations', 'Disconnect an account and cancel its queued posts', {
+  parameters: [param()], schema: envelope(ref('InstagramConnection'))
+});
+add('get', '/api/integrations/instagram/draft/{id}', 'instagramDraft', 'Integrations', 'Generate a product post draft', {
+  parameters: [param()], schema: envelope(object({ productName: string, caption: string, photos: array(string), maxPhotos: integer, requestKey: { type: 'string', format: 'uuid' } }))
+});
+add('get', '/api/integrations/instagram/jobs', 'instagramHistory', 'Integrations', 'Read Instagram publishing history', {
+  description: 'Owner only.', schema: envelope(object({ items: array(ref('InstagramPost')) }))
+});
+add('post', '/api/integrations/instagram/jobs', 'instagramCreatePost', 'Integrations', 'Publish or schedule an Instagram post', {
+  status: 201, requestBody: body(object({ accountId: id, productId: id, requestKey: { type: 'string', format: 'uuid' },
+    caption: { type: 'string', maxLength: 2200 }, photos: array(string), scheduledAt: { type: 'string', format: 'date-time', nullable: true } }, ['accountId','productId','requestKey','caption','photos'])), schema: envelope(object({ id }))
+});
+add('post', '/api/integrations/instagram/jobs/{id}/cancel', 'instagramCancelPost', 'Integrations', 'Cancel a queued Instagram post', {
+  parameters: [param()], schema: envelope(object({ cancelled: { type: 'boolean' } }))
+});
+add('post', '/api/integrations/instagram/jobs/{id}/retry', 'instagramRetry', 'Integrations', 'Retry a failed Instagram publication', {
+  description: 'Owner only. Verify uncertain delivery before retrying.', parameters: [param()], requestBody: body(object({ confirmNotPublished: { type: 'boolean' } })), schema: envelope(object({ queued: { type: 'boolean' } }))
+});
 paths['/api/health'].get.responses[503] = response(object({ ok: { type: 'boolean', enum: [false] }, message: string }), 'Database unavailable');
 add('get', '/api/meta', 'metadata', 'System', 'List supported product attributes', {
   description: member, schema: envelope(object(Object.fromEntries(['types', 'shoeTypes', 'seasons', 'sizes', 'colours', 'materials'].map(key => [key, array(string)])))),
@@ -152,11 +224,21 @@ add('get', '/api/products/lookup', 'lookupProduct', 'Products', 'Look up article
   description: member, parameters: [query('artNo')], schema: envelope({ type: 'object', nullable: true, properties: { product: ref('Product'), colours: array(string), materials: array(string), variants: array({ type: 'object' }) } }),
 });
 const productExample = { artNo: 'SW-001', name: 'Summer shoe', type: 'Tufli', seasons: ['Summer'], price: 200000, landingPrice: 150000, colour: 'Black', material: 'Leather', inventory: [{ size: '38', quantity: 2 }], boxQuantity: 0, images: [] };
-add('post', '/api/products', 'createProduct', 'Products', 'Create a variant or add stock to a matching variant', {
-  description: manager + ' A matching variant receives additional stock and updated prices (200); a new product or variant returns 201.',
-  schema: envelope(ref('Product')), status: 201, requestBody: body(ref('ProductInput'), productExample),
+const { colour, material, variantId: _variantId, ...sharedProductProperties } = schemas.ProductInput.properties;
+schemas.ProductBatchInput = object({
+  ...sharedProductProperties,
+  variants: { ...array(object({ colour, material }, ['colour', 'material'])), minItems: 1, maxItems: 50 },
+}, ['artNo', 'type', 'seasons', 'price', 'landingPrice', 'variants']);
+const productCreateResponse = envelope({ oneOf: [
+  ref('Product'),
+  object({ variants: array(ref('Product')) }, ['variants']),
+] });
+add('post', '/api/products', 'createProduct', 'Products', 'Create variants or add stock to matching variants', {
+  description: manager + ' A batch applies the shared stock to every explicit colour/material pair in one transaction. Existing matching variants receive additional stock and updated prices. Returns 201 when any variant was created and 200 when all matched.',
+  schema: productCreateResponse, status: 201,
+  requestBody: body({ anyOf: [ref('ProductInput'), ref('ProductBatchInput')] }, productExample),
 });
-paths['/api/products'].post.responses[200] = response(envelope(ref('Product')), 'Existing variant updated and inventory incremented');
+paths['/api/products'].post.responses[200] = response(productCreateResponse, 'Matching variants updated and inventory incremented');
 add('get', '/api/products/{id}', 'getProduct', 'Products', 'Get a product in the active store', { description: member, parameters: [param()], schema: envelope(ref('Product')) });
 add('put', '/api/products/{id}', 'updateProduct', 'Products', 'Update product details and images', {
   description: manager + ' Requires the full product payload. This operation updates details and seasons; use price and inventory endpoints to change prices or stock. When images is present its array order is authoritative and omitted entries are removed. Omitting images preserves current images. variantId selects a variant; if omitted the most recently updated variant is selected.',
@@ -211,7 +293,7 @@ module.exports = {
     description: 'Swagger page access uses the credentials configured in .env. New users: execute POST /api/auth/signup to create your account and store and sign in. Existing users: execute POST /api/auth/login with your application account. Then try GET /api/auth/me. The browser sends the session cookie automatically on this same origin; do not paste cookies into Authorize. POST /api/auth/signout ends the API session. Inventory mutations affect the connected database.',
   },
   servers: [{ url: '/' }],
-  tags: ['Authentication', 'System', 'Store', 'Store access', 'Products', 'Inventory', 'Sales', 'Uploads'].map(name => ({ name })),
+  tags: ['Authentication', 'System', 'Store', 'Store access', 'Products', 'Inventory', 'Sales', 'Uploads', 'Integrations'].map(name => ({ name })),
   security: [{ sessionCookie: [] }],
   components: { schemas, securitySchemes: { sessionCookie: { type: 'apiKey', in: 'cookie', name: 'session', description: 'Set by POST /api/auth/login. Managed automatically by the browser; manual cookie entry is not supported by Swagger UI.' } } },
   paths,

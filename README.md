@@ -2,6 +2,8 @@
 
 Backend-only inventory service built with Node.js, Express, and MySQL. Client applications belong in separate projects and communicate with this service through HTTPS JSON APIs.
 
+For frontend or AI-agent integration, read the [complete API integration guide](docs/API-INTEGRATION-GUIDE.md). It covers all 25 application endpoints, authentication, permissions, request/response examples, and application workflows.
+
 ## Architecture
 
 - `server.js`: REST API, session authentication, authorization, inventory and sales rules, and upload handling.
@@ -32,6 +34,47 @@ npm.cmd start
 ```
 
 The API listens on `http://127.0.0.1:3000` by default. `GET /api/health` checks database connectivity.
+
+For the Android Wi-Fi build, run `run-wifi.ps1` from the companion
+`AdminShoeStoreApp` checkout. It starts this API on the PC's Wi-Fi address
+on port 4173 and enables the download page for that LAN run.
+
+### Telegram channel publishing
+
+Apply database migration `0004-social-publishing`. Configure the one official bot in the backend's private `.env` (or equivalent deployment secrets):
+
+```dotenv
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_BOT_USERNAME=
+TELEGRAM_PUBLISHING_ENABLED=false
+```
+
+Set `TELEGRAM_PUBLISHING_ENABLED=true` only when both official bot values are ready, then restart the backend. The worker uses long polling for private bot messages; the dedicated bot must not have an active webhook or another poller. Never send the token to a mobile client or commit it.
+
+Store owners open Profile → Integrations / Telegram, add the bot as a posting administrator in their channel, enter its public username and open the one-time verification link from a Telegram account that administers that channel. After verification, enable auto-publishing. Channel IDs are unique across stores. A new article creates one transactional publishing job, and restocking an existing article does not create another. A job uses the store's original verified destination, never a subsequently connected channel.
+
+The backend sends ordered photo albums and text asynchronously. Temporary API rejections use backoff, including Telegram's rate-limit delay. If a send may already have succeeded, it is held as failed with an uncertain result; the owner must check that the last attempted message or album is absent before retrying. Previously acknowledged parts are never sent again. Successful message IDs and failures are available in publication history.
+
+Migration `0005-social-message-sync` records individual Telegram message receipts and pending edit revisions. Product and stock changes update the original messages. If the existing album has insufficient slots for the new photos, publishing history reports a warning. Failed edits can be retried from that history.
+
+### Instagram publishing
+
+Instagram Login uses one Ombor Instagram application. Apply migration `0006-instagram-accounts`, then configure the backend `.env`:
+
+```dotenv
+INSTAGRAM_PUBLISHING_ENABLED=false
+META_APP_ID=
+META_APP_SECRET=
+META_REDIRECT_URI=https://ombor.me/api/integrations/instagram/callback
+INSTAGRAM_API_BASE_URL=https://graph.instagram.com
+INSTAGRAM_API_VERSION=v27.0
+INSTAGRAM_TOKEN_ENCRYPTION_KEY=
+INSTAGRAM_MEDIA_BASE_URL=https://ombor.me
+```
+
+Use the Instagram App ID and Instagram App Secret from Meta's Instagram Login setup. Register the exact HTTPS callback URL in the app dashboard, and configure `instagram_business_basic` and `instagram_business_content_publish`. Meta Advanced Access and App Review are required for accounts outside the app's own managed/test accounts. The token encryption key must be a persistent, private base64-encoded random 32-byte key; back it up separately from the database. The media origin must serve the same `/uploads/` images over public HTTPS. Enable publishing and restart after configuring the application.
+
+Owners connect their professional accounts using Profile → Integrations / Instagram. Ombor retrieves account metadata and long-lived access tokens through the official Instagram Login flow and refreshes them before expiration. Owners can select inventory products and JPEG photos, edit generated captions, preview, publish, schedule and cancel queued posts, and inspect publication history. Automatic publishing of new articles is an account-level preference. Disconnect removes the encrypted token and cancels pending posts for that account. The previous single-store Facebook Login environment settings are retired; existing Telegram publishing remains independent.
 
 ## Authentication
 

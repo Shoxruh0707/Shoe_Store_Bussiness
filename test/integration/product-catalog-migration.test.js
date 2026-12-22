@@ -64,7 +64,8 @@ test('catalog migration backfills stable image order and creates lookup indexes'
         { id: 40, variantId: 2, sortOrder: 0 }
       ]);
       const [[column]] = await connection.query("SHOW COLUMNS FROM product_images LIKE 'sort_order'");
-      assert.equal(column.Type, 'int unsigned');
+      // MySQL 8 omits integer display widths; MariaDB includes them.
+      assert.match(column.Type, /^int(?:\(\d+\))? unsigned$/);
       assert.equal(column.Null, 'NO');
       assert.deepEqual(await namedIndexes(connection), [
         { tableName: 'sold_products_box', indexName: 'idx_box_store_sold_at_id', columnsList: 'store_id,sold_at,id' },

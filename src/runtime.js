@@ -1,6 +1,7 @@
 async function startServer({ createApp, pool, config, checkSchema = async () => {}, prepareUploads = async () => {}, ...dependencies }) {
   let server;
   let timer;
+  let stopSocialPublishing;
   let closed = false;
   async function close() {
     if (closed) return;
@@ -8,7 +9,10 @@ async function startServer({ createApp, pool, config, checkSchema = async () => 
     clearInterval(timer);
     try {
       if (server) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
-    } finally { await pool.end(); }
+    } finally {
+      try { if (stopSocialPublishing) await stopSocialPublishing(); }
+      finally { await pool.end(); }
+    }
   }
   try {
     const connection = await pool.getConnection();
@@ -27,6 +31,7 @@ async function startServer({ createApp, pool, config, checkSchema = async () => 
       const listener = app.listen(config.port ?? Number(config.PORT || 3000), config.host || config.HOST || "0.0.0.0", () => resolve(listener));
       listener.once("error", reject);
     });
+    if (app.locals.startSocialPublishing) stopSocialPublishing = app.locals.startSocialPublishing();
     return { server, close };
   } catch (error) {
     await close();

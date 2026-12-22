@@ -16,6 +16,55 @@ function editFixture(images) {
   };
 }
 
+test('batch product creation writes identical stock and shares one temporary photo across variants', () =>
+  withInventory(async ({ request, uploadsDir }) => {
+    const upload = await request(1, '/uploads/temp', 'POST', { image: image('shared.png', 'shared-photo') });
+    assert.equal(upload.status, 201);
+    const { tempId } = upload.body.data;
+    const created = await request(1, '/products', 'POST', {
+      ...product, artNo: 'BATCH',
+      variants: [{ colour: 'Black', material: 'Leather' }, { colour: 'Red', material: 'Zamsha' }],
+      images: [{ tempId }]
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    const [black, red] = created.body.data.variants;
+    assert.equal(black.id, red.id);
+    assert.notEqual(black.variantId, red.variantId);
+    assert.deepEqual([black.colour, black.material, red.colour, red.material], ['Black', 'Leather', 'Red', 'Zamsha']);
+    for (const variant of [black, red]) {
+      assert.equal(variant.inventory.find(row => Number(row.size) === 38).quantity, 2);
+      assert.equal(variant.images.length, 1);
+      assert.equal(await fs.readFile(path.join(uploadsDir, path.basename(variant.images[0].path)), 'utf8'), 'shared-photo');
+    }
+    assert.equal(black.images[0].id, red.images[0].id);
+    assert.equal(black.images[0].path, red.images[0].path);
+  }));
+
+test('a duplicate resolved pair rolls back a batch and preserves its temporary photo for retry', () =>
+  withInventory(async ({ request, pool, uploadsDir }) => {
+    const upload = await request(1, '/uploads/temp', 'POST', { image: image('retry.png', 'retry-photo') });
+    const { tempId } = upload.body.data;
+    const body = {
+      ...product, artNo: 'BATCH-RETRY',
+      variants: [{ colour: 'Black', material: 'Leather' }, { colour: 'Bláck', material: 'Leather' }],
+      images: [{ tempId }], boxQuantity: 3
+    };
+    const rejected = await request(1, '/products', 'POST', body);
+    assert.equal(rejected.status, 400, JSON.stringify(rejected.body));
+    const [[count]] = await pool.query("SELECT COUNT(*) AS n FROM products WHERE art_no='BATCH-RETRY'");
+    assert.equal(count.n, 0);
+    assert.equal(await fs.readFile(path.join(uploadsDir, 'temp', tempId), 'utf8'), 'retry-photo');
+    assert.deepEqual((await fs.readdir(uploadsDir, { withFileTypes: true })).filter(entry => entry.isFile()), []);
+    body.variants[1].colour = 'Red';
+    const retried = await request(1, '/products', 'POST', body);
+    assert.equal(retried.status, 201, JSON.stringify(retried.body));
+    for (const variant of retried.body.data.variants) {
+      assert.deepEqual(variant.boxStock.map(({ sizeRange, quantity }) => ({ sizeRange, quantity })), [
+        { sizeRange: '38x2', quantity: 3 }
+      ]);
+    }
+  }));
+
 test('product image order follows create and update arrays while preserving retained IDs', () =>
   withInventory(async ({ request, pool }) => {
     const created = await request(1, '/products', 'POST', {

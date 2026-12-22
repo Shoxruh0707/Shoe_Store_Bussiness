@@ -62,6 +62,28 @@ test('runtime close releases resources', async () => {
   assert.ok(runtime.server.listening); await runtime.close();assert.equal(runtime.server.listening,false);assert.equal(ended,1);assert.equal(released,1);
 });
 
+test('invalid Telegram configuration cannot prevent the inventory API from being constructed', async () => {
+  const {createApp}=require('../../server');
+  const config={API_AUTH_REQUIRED:'false', TELEGRAM_PUBLISHING_ENABLED:'true', TELEGRAM_BOT_USERNAME:'example_bot', TELEGRAM_BOT_TOKEN:'invalid token'};
+  const events=[];
+  const app=createApp({pool:{},config,uploads:{rootDir:os.tmpdir(),tempDir:os.tmpdir()},logger:{error:event=>events.push(event)}});
+  assert.equal(app.locals.startSocialPublishing,undefined);
+  assert.deepEqual(events,[{event:'telegram_configuration_invalid'}]);
+  const {withApp}=require('../support/http');
+  await withApp(app,async origin=>assert.equal((await fetch(origin+'/api/auth/me')).status,200));
+});
+
+test('social loops refuse a token belonging to a different bot', async () => {
+  const {startSocialRuntime}=require('../../src/social/runtime');
+  let publishes=0, polls=0;
+  const stop=startSocialRuntime({pool:{getConnection:async()=>{polls++;throw Error('unexpected poll');}},
+    telegram:{getMe:async()=>({id:1,is_bot:true,username:'different_bot'})},botUsername:'official_bot',
+    connections:{},publisher:{runOnce:async()=>{publishes++;}},logger:{error(){}}});
+  await stop();
+  assert.equal(publishes,0);
+  assert.equal(polls,0);
+});
+
 test('deployment contains only api, migrator, mysql and caddy', () => {
   const dockerfile=fs.readFileSync(path.resolve('Dockerfile'),'utf8');
   const compose=fs.readFileSync(path.resolve('docker-compose.yml'),'utf8');

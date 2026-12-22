@@ -50,7 +50,7 @@ test('OpenAPI covers every application route and resolves every schema reference
     const spec = await (await fetch(origin + '/api/openapi.json', { headers: { authorization } })).json();
     assert.equal(spec.openapi, '3.0.3');
     assert.deepEqual(spec.servers, [{ url: '/' }]);
-    const routes = [...fs.readFileSync(require.resolve('../../server'), 'utf8').matchAll(/route\("(get|post|put|delete)", "([^"]+)"/g)];
+    const routes = [...fs.readFileSync(require.resolve('../../server'), 'utf8').matchAll(/route\("(get|post|put|patch|delete)", "([^"]+)"/g)];
     const ids = new Set();
     for (const [, method, route] of routes) {
       const path = route.replace(/:([A-Za-z]+)/g, '{$1}');

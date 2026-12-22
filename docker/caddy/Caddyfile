@@ -28,4 +28,5 @@
 		output stdout
 		format console
 	}
+	log_skip /api/integrations/instagram/callback
 }
