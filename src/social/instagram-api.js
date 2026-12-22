@@ -8,18 +8,20 @@ function instagramConfig(env) {
   if (env.INSTAGRAM_PUBLISHING_ENABLED !== 'true') return null;
   const appId = String(env.META_APP_ID || '').trim();
   const appSecret = String(env.META_APP_SECRET || '').trim();
+  const loginConfigId = String(env.META_LOGIN_CONFIG_ID || '').trim();
   const redirectUri = String(env.META_REDIRECT_URI || '').trim();
   const version = String(env.INSTAGRAM_API_VERSION || 'v27.0');
-  const graph = new URL(env.INSTAGRAM_API_BASE_URL || 'https://graph.instagram.com');
+  const unified = Boolean(loginConfigId);
+  const graph = new URL(env.INSTAGRAM_API_BASE_URL || (unified ? 'https://graph.facebook.com' : 'https://graph.instagram.com'));
   const redirect = new URL(redirectUri);
   const media = new URL(env.INSTAGRAM_MEDIA_BASE_URL || env.PUBLIC_URL || '');
   const key = Buffer.from(String(env.INSTAGRAM_TOKEN_ENCRYPTION_KEY || ''), 'base64');
   if (!/^\d{1,32}$/.test(appId) || !appSecret || key.length !== 32 || !/^v\d+\.\d+$/.test(version) ||
-      graph.href !== 'https://graph.instagram.com/' || redirect.protocol !== 'https:' || redirect.username || redirect.password ||
+      graph.href !== `${unified ? 'https://graph.facebook.com' : 'https://graph.instagram.com'}/` || redirect.protocol !== 'https:' || redirect.username || redirect.password ||
       redirect.pathname !== '/api/integrations/instagram/callback' || redirect.hash || redirect.search ||
       media.protocol !== 'https:' || media.username || media.password || media.pathname !== '/' || media.search || media.hash ||
       !media.hostname.includes('.') || /^(localhost|\d+\.)|\.local$/i.test(media.hostname)) throw new Error('Invalid Instagram configuration');
-  return { appId, appSecret, redirectUri, version, graphOrigin: graph.origin, mediaOrigin: media.origin, key };
+  return { appId, appSecret, loginConfigId, unified, redirectUri, version, graphOrigin: graph.origin, mediaOrigin: media.origin, key };
 }
 
 class InstagramError extends Error {
@@ -83,12 +85,33 @@ function createInstagramClient(config, fetcher = fetch) {
   }
   return {
     authorizationUrl(state) {
+      if (config.unified) {
+        const url = new URL('https://www.facebook.com/dialog/oauth');
+        url.search = new URLSearchParams({ client_id: config.appId, config_id: config.loginConfigId,
+          redirect_uri: config.redirectUri, response_type: 'code', state, prompt: 'login' });
+        return url.href;
+      }
       const url = new URL('https://www.instagram.com/oauth/authorize');
       url.search = new URLSearchParams({ client_id: config.appId, redirect_uri: config.redirectUri,
         response_type: 'code', scope: SCOPES.join(','), state, enable_fb_login: 'false', force_reauth: 'true' });
       return url.href;
     },
     async exchange(code) {
+      if (config.unified) {
+        const url = graphUrl('oauth/access_token', { client_id: config.appId, client_secret: config.appSecret,
+          redirect_uri: config.redirectUri, code }, true);
+        const result = await request(url);
+        if (typeof result.access_token !== 'string' || !result.access_token) throw new InstagramError('Meta authorization did not return a valid access token.');
+        const token = result.access_token;
+        const accounts = await graph(token, 'me/assigned_instagram_accounts', { fields: 'id,username,account_type' });
+        const profile = accounts.data?.[0] || accounts[0];
+        if (!profile || !/^\d{1,64}$/.test(String(profile.id || '')) || typeof profile.username !== 'string' || !profile.username) {
+          throw new InstagramError('No Instagram professional account was assigned to this configuration.');
+        }
+        return { token, expiresIn: Number(result.expires_in) > 0 ? Number(result.expires_in) : 315360000,
+          accountId: String(profile.id), username: profile.username,
+          accountType: String(profile.account_type || '').slice(0, 32) || null };
+      }
       const form = new FormData();
       for (const [key, value] of Object.entries({ client_id: config.appId, client_secret: config.appSecret,
         grant_type: 'authorization_code', redirect_uri: config.redirectUri, code })) form.set(key, value);
