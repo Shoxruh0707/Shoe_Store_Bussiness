@@ -12,7 +12,9 @@ function instagramConfig(env) {
   const redirectUri = String(env.META_REDIRECT_URI || '').trim();
   const version = String(env.INSTAGRAM_API_VERSION || 'v27.0');
   const unified = Boolean(loginConfigId);
-  const graph = new URL(env.INSTAGRAM_API_BASE_URL || (unified ? 'https://graph.facebook.com' : 'https://graph.instagram.com'));
+  // Unified Login uses the Facebook Graph host even if an older deployment
+  // still has INSTAGRAM_API_BASE_URL set to graph.instagram.com.
+  const graph = new URL(unified ? 'https://graph.facebook.com' : (env.INSTAGRAM_API_BASE_URL || 'https://graph.instagram.com'));
   const redirect = new URL(redirectUri);
   const media = new URL(env.INSTAGRAM_MEDIA_BASE_URL || env.PUBLIC_URL || '');
   const key = Buffer.from(String(env.INSTAGRAM_TOKEN_ENCRYPTION_KEY || ''), 'base64');
