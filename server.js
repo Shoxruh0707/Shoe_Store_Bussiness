@@ -2759,6 +2759,7 @@ route("get", "/api/products/:id", requireAuth, requireStoreOwner, async (request
 
 route("post", "/api/products", requireAuth, requireStoreOwner, requireStoreManager, async (request, response, next) => {
   const payload = request.body ?? {};
+  const publish = payload.publish !== false;
   const batch = Object.hasOwn(payload, "variants");
   const variants = batch ? payload.variants : [payload];
   if (!Array.isArray(variants) || !variants.length || variants.length > 50) {
@@ -2853,9 +2854,11 @@ route("post", "/api/products", requireAuth, requireStoreOwner, requireStoreManag
       results.push({ productId, variantId, inventoryIncremented: Boolean(existing) });
     }
 
-    for (const productId of newStoreArticles) {
-      await enqueueNewProduct(connection, storeId, productId);
-      await enqueueInstagramProduct(connection, instagram, storeId, productId);
+    if (publish) {
+      for (const productId of newStoreArticles) {
+        await enqueueNewProduct(connection, storeId, productId);
+        await enqueueInstagramProduct(connection, instagram, storeId, productId);
+      }
     }
     for (const productId of new Set(results.map(result => result.productId))) {
       if (!newStoreArticles.has(productId)) await enqueueProductEdit(connection, storeId, productId);

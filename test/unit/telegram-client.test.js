@@ -357,14 +357,14 @@ test('formats a professional article announcement with the true UZS price and av
     boxStock: [{ sizeRange: '39-41,42x2,38x3', quantity: 2 }, { sizeRange: '43', quantity: 0 }],
     images: []
   }]);
-  assert.match(part.text, /^\p{Emoji_Presentation} NEW ARRIVAL/mu);
-  assert.match(part.text, /Article: R-42/);
-  assert.match(part.text, /Price: 650,000 UZS/);
-  assert.match(part.text, /Color: Black/);
-  assert.match(part.text, /Material: Leather/);
-  assert.match(part.text, /Sizes: 38, 39, 40, 41, 42\b/);
-  assert.match(part.text, /Contact us/);
-  for (const value of ['Runner', 'Sneaker', 'Lightweight']) assert.ok(part.text.includes(value), value);
+  assert.match(part.text, /Yangi mahsulot/);
+  assert.doesNotMatch(part.text, /Artikul|Article:|R-42/);
+  assert.match(part.text, /650,000/);
+  assert.match(part.text, /Variantlar/);
+  assert.match(part.text, /Leather.*Black/);
+  assert.match(part.text, /38, 39, 40, 41, 42\b/);
+  assert.match(part.text, /Buyurtma uchun Direct/);
+  for (const value of ['Runner', 'Lightweight']) assert.ok(part.text.includes(value), value);
   assert.doesNotMatch(part.text, /99999|43|44/);
   assert.deepEqual(part.photos, []);
 });
@@ -380,14 +380,14 @@ test('groups variants by article, preserving their own details and ordered uniqu
   ]);
   assert.deepEqual(parts.map((part) => part.photos.length), [10, 2, 0]);
   assert.deepEqual(parts.flatMap((part) => part.photos), images.map((image) => image.path));
-  assert.equal((parts[0].text.match(/NEW ARRIVAL/g) || []).length, 1);
-  assert.equal((parts[0].text.match(/Article: R-42/g) || []).length, 1);
-  assert.equal((parts[0].text.match(/Contact us/g) || []).length, 1);
-  assert.match(parts[0].text, /Color: Black[\s\S]*?Material: Leather[\s\S]*?Price: 0 UZS[\s\S]*?Sizes: 38/);
-  assert.match(parts[0].text, /Color: Red[\s\S]*?Material: Suede[\s\S]*?Price: 700,000 UZS[\s\S]*?Sizes: 40, 41, 42/);
+  assert.equal((parts[0].text.match(/Yangi mahsulot/g) || []).length, 1);
+  assert.doesNotMatch(parts[0].text, /Article: R-42/);
+  assert.equal((parts[0].text.match(/Buyurtma uchun Direct/g) || []).length, 1);
+  assert.match(parts[0].text, /Leather - Black[\s\S]*?0 so/);
+  assert.match(parts[0].text, /Suede - Red[\s\S]*?700,000 so/);
   assert.equal(parts[1].text, '');
-  assert.match(parts[2].text, /Article: S-10/);
-  assert.match(parts[2].text, /Price: 1,234.50 UZS/);
+  assert.doesNotMatch(parts[2].text, /Article: S-10/);
+  assert.match(parts[2].text, /1,234.50 so/);
   assert.doesNotMatch(parts[2].text, /R-42/);
 });
 
@@ -398,8 +398,8 @@ test('groups variants with a shared product ID when the article number is missin
     { name: 'Other shoe' }
   ]);
   assert.equal(parts.length, 2);
-  assert.match(parts[0].text, /Color: Black[\s\S]*Color: Red/);
-  assert.doesNotMatch(parts[0].text, /Article:|Price:|Material:/);
+  assert.match(parts[0].text, /Black[\s\S]*Red/);
+  assert.doesNotMatch(parts[0].text, /Article:|Artikul|Price:|Material:/);
   assert.match(parts[1].text, /Other shoe/);
 });
 
@@ -415,8 +415,8 @@ test('limits captions and text messages while preserving grouped descriptions an
   const text = parts.map((part) => part.text).join('');
   assert.ok(text.includes(description));
   assert.match(text, /Second variant/);
-  assert.match(text, /Contact us/);
-  assert.equal((text.match(/NEW ARRIVAL/g) || []).length, 1);
+  assert.match(text, /Buyurtma uchun Direct/);
+  assert.equal((text.match(/Yangi mahsulot/g) || []).length, 1);
   assert.deepEqual(buildAnnouncement([]), []);
 });
 
