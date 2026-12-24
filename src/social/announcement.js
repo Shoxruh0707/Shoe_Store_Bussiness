@@ -50,7 +50,11 @@ function articleText(variants) {
   if (prices.length) lines.push('💰 Narx: ' + prices.join(' / '));
   const descriptions = distinctValues(variants, 'description');
   if (descriptions.length) lines.push('', descriptions.join('\n'));
-  lines.push('', 'Buyurtma uchun Direct orqali yozing 📩', '🚚 Yetkazib berish mavjud');
+  const telegramUsername = variants.map((variant) => variant.telegramUsername).find(hasValue);
+  const contact = telegramUsername
+    ? `Buyurtma uchun Telegram orqali yozing: ${String(telegramUsername).startsWith('@') ? telegramUsername : '@' + telegramUsername} 📩`
+    : 'Buyurtma uchun Direct orqali yozing 📩';
+  lines.push('', contact, '🚚 Yetkazib berish mavjud');
   return lines.join('\n');
 }
 

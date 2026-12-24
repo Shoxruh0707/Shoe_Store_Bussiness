@@ -91,7 +91,11 @@ const telegramConnections = createTelegramConnections({ pool, telegram, botUsern
 const publishingDependencies = { pool, telegram, uploadRoot: UPLOAD_DIR, logger,
     async loadProducts(productId, storeId) {
       const [variants] = await pool.execute('SELECT id FROM product_variant WHERE product_id=? AND store_id=? ORDER BY id', [productId, storeId]);
-      return (await Promise.all(variants.map(variant => fetchProduct(productId, storeId, variant.id)))).filter(Boolean);
+      const [stores] = await pool.execute('SELECT channel_name_telegram AS telegramUsername FROM store WHERE id=? LIMIT 1', [storeId]);
+      const telegramUsername = stores[0]?.telegramUsername || null;
+      return (await Promise.all(variants.map(variant => fetchProduct(productId, storeId, variant.id))))
+        .filter(Boolean)
+        .map(product => ({ ...product, telegramUsername }));
     }
 };
 const socialStarters = [];
