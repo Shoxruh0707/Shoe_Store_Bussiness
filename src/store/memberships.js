@@ -20,7 +20,7 @@ function normalizeEntryCode(value) {
   return code;
 }
 
-function createMembershipService({ pool, digestSecret }) {
+function createMembershipService({ pool, digestSecret, hiddenPhoneNumber = null }) {
   const digest = (code) => createCodeDigest({ secret: digestSecret, namespace: 'store-entry', subject: 'global', code });
 
   async function transaction(work) {
@@ -179,8 +179,9 @@ function createMembershipService({ pool, digestSecret }) {
   async function listMembers(storeId) {
     const [rows] = await pool.execute(
       `SELECT u.id AS userId, u.fname, u.lname, u.phone_number AS phoneNumber, u.email, su.role, su.created_at AS joinedAt
-         FROM store_users su JOIN users u ON u.id=su.user_id WHERE su.store_id=?
-        ORDER BY FIELD(su.role, 'owner','manager','seller'), u.fname, u.lname`, [storeId]
+         FROM store_users su JOIN users u ON u.id=su.user_id
+        WHERE su.store_id=? AND (? IS NULL OR u.phone_number<>?)
+        ORDER BY FIELD(su.role, 'owner','manager','seller'), u.fname, u.lname`, [storeId, hiddenPhoneNumber, hiddenPhoneNumber]
     );
     return rows;
   }

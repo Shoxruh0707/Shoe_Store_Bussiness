@@ -190,7 +190,7 @@ const challengeService = services.challengeService || require("./src/auth/challe
   pool, mailer: effectiveMailer, clock, digestSecret: env.OTP_SECRET || sessionSecret
 });
 const membershipService = services.membershipService || require("./src/store/memberships").createMembershipService({
-  pool, digestSecret: env.OTP_SECRET || sessionSecret
+  pool, digestSecret: env.OTP_SECRET || sessionSecret, hiddenPhoneNumber: defaultOwnerPhone
 });
 const { permissionsForRole } = require("./src/store/permissions");
 const DUMMY_PASSWORD_HASH = "$2b$10$esc2kYYKPeZ1pFrXx9PESOCMk9zq.y2swfX5DqxMmz0e0tHuF.hdG";
@@ -807,12 +807,7 @@ async function ensureDefaultStore(connection) {
   let ownerId = owners[0]?.id;
 
   if (!ownerId) {
-    const [ownerInsert] = await connection.execute(
-      `INSERT INTO users (fname, lname, phone_number, password_hash, role)
-       VALUES (?, ?, ?, ?, ?)`,
-      ["Default", "Owner", defaultOwnerPhone, defaultPasswordHash, "seller"]
-    );
-    ownerId = ownerInsert.insertId;
+    return defaultStoreId;
   }
 
   await connection.execute(
@@ -2397,7 +2392,7 @@ route("post", "/api/products/prices", requireAuth, requireStoreOwner, requireSto
   }
 });
 
-route("post", "/api/box-stock/:id/open", requireAuth, requireStoreOwner, requireStoreManager, async (request, response, next) => {
+route("post", "/api/box-stock/:id/open", requireAuth, requireStoreOwner, async (request, response, next) => {
   const boxStockId = Number(request.params.id);
 
   if (!Number.isSafeInteger(boxStockId) || boxStockId <= 0) {
