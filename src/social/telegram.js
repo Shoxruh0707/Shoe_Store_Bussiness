@@ -230,7 +230,7 @@ function createTelegramClient({ token, username, fetcher = fetch } = {}) {
     return payload.result;
   }
 
-  async function publishPartReceipt(chatId, part, uploadRoot) {
+  async function publishPartReceipt(chatId, part, uploadRoot, replyMarkup = null) {
     const text = part.text || '';
     const paths = [...new Set(part.photos || [])];
     if (paths.length > 10) throw new TelegramError('Telegram announcement part exceeds ten photos.');
@@ -248,7 +248,7 @@ function createTelegramClient({ token, username, fetcher = fetch } = {}) {
     if (photos.length === 0) {
       if (!text.trim()) return { ids: [], messages: [] };
       if (text.length > 4096) throw new TelegramError('Telegram message exceeds the text limit.');
-      const result = await request('sendMessage', { chat_id: chatId, text }, (value) => messageId(value) !== null, true);
+      const result = await request('sendMessage', { chat_id: chatId, text, ...(replyMarkup ? { reply_markup: replyMarkup } : {}) }, (value) => messageId(value) !== null, true);
       const id = messageId(result);
       return { ids: [id], messages: [{ id, kind: 'text', path: null, text }] };
     }
@@ -259,6 +259,7 @@ function createTelegramClient({ token, username, fetcher = fetch } = {}) {
     if (photos.length === 1) {
       form.set('photo', photos[0].blob, photos[0].name);
       if (text) form.set('caption', text);
+      if (replyMarkup) form.set('reply_markup', JSON.stringify(replyMarkup));
       const result = await request('sendPhoto', form, (value) => messageId(value) !== null, true, MEDIA_TIMEOUT_MS);
       const id = messageId(result);
       return { ids: [id], messages: [{ id, kind: 'photo', path: photos[0].path, text }] };
@@ -274,6 +275,7 @@ function createTelegramClient({ token, username, fetcher = fetch } = {}) {
       Array.isArray(value) && value.length === photos.length &&
       value.every((message) => messageId(message) !== null) && new Set(value.map(messageId)).size === photos.length, true, MEDIA_TIMEOUT_MS);
     const ids = result.map(messageId);
+    if (replyMarkup) await editReplyMarkup(chatId, ids[0], replyMarkup);
     return {
       ids,
       messages: ids.map((id, index) => ({ id, kind: 'photo', path: photos[index].path, text: index === 0 ? text : '' }))
@@ -311,6 +313,36 @@ function createTelegramClient({ token, username, fetcher = fetch } = {}) {
     return editMessage('editMessageText', { chat_id: chatId, message_id: id, text }, id);
   }
 
+  async function editReplyMarkup(chatId, id, replyMarkup) {
+    id = editTarget(id);
+    if (!replyMarkup || !Array.isArray(replyMarkup.inline_keyboard)) {
+      throw new TelegramError('Telegram inline keyboard is invalid.');
+    }
+    return editMessage('editMessageReplyMarkup', {
+      chat_id: chatId, message_id: id, reply_markup: replyMarkup
+    }, id);
+  }
+
+  async function sendMessage(chatId, text, replyMarkup = null) {
+    if (typeof text !== 'string' || !text.trim() || text.length > 4096) {
+      throw new TelegramError('Telegram message text is invalid or exceeds the text limit.');
+    }
+    const result = await request('sendMessage', {
+      chat_id: chatId, text, ...(replyMarkup ? { reply_markup: replyMarkup } : {})
+    }, (value) => messageId(value) !== null, true);
+    return messageId(result);
+  }
+
+  async function answerCallbackQuery(callbackQueryId, text) {
+    if (typeof callbackQueryId !== 'string' || !callbackQueryId || callbackQueryId.length > 128) {
+      throw new TelegramError('Telegram callback query is invalid.');
+    }
+    await request('answerCallbackQuery', {
+      callback_query_id: callbackQueryId, ...(text ? { text: String(text).slice(0, 180) } : {})
+    }, (value) => value === true);
+    return true;
+  }
+
   async function editCaption(chatId, id, caption) {
     id = editTarget(id);
     validateCaption(caption);
@@ -341,13 +373,16 @@ function createTelegramClient({ token, username, fetcher = fetch } = {}) {
       if (!Number.isSafeInteger(timeout) || timeout < 0 || deadline > 2_147_483_647) {
         throw new TelegramError('Telegram polling timeout is invalid.');
       }
-      return request('getUpdates', { offset, timeout, allowed_updates: ['message'] }, Array.isArray, false, deadline);
+      return request('getUpdates', { offset, timeout, allowed_updates: ['message', 'callback_query'] }, Array.isArray, false, deadline);
     },
+    sendMessage,
+    answerCallbackQuery,
     publishPart,
     publishPartReceipt,
     editText,
     editCaption,
-    editPhoto
+    editPhoto,
+    editReplyMarkup
   };
 }
 

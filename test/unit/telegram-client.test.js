@@ -37,8 +37,8 @@ test('read methods send Bot API JSON arguments and return the results', async ()
     ['getMe', {}, bot],
     ['getChat', { chat_id: '@test_channel' }, chat],
     ['getChatMember', { chat_id: '-100123', user_id: 123456 }, member],
-    ['getUpdates', { offset: 5, timeout: 20, allowed_updates: ['message'] }, updates],
-    ['getUpdates', { offset: 6, timeout: 4, allowed_updates: ['message'] }, []]
+    ['getUpdates', { offset: 5, timeout: 20, allowed_updates: ['message', 'callback_query'] }, updates],
+    ['getUpdates', { offset: 6, timeout: 4, allowed_updates: ['message', 'callback_query'] }, []]
   ];
   const client = clientWith(async (url, options) => {
     const [method, args, result] = expected.shift();

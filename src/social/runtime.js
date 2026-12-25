@@ -1,7 +1,7 @@
 // The existing backend owns both loops; no extra bot service or dependency is needed.
 const UPDATE_LOCK = "CONCAT('ombor:tg:updates:', LEFT(SHA2(DATABASE(),256),36))";
 
-function startSocialRuntime({ pool, telegram, botUsername, connections, publisher, editor, logger = console }) {
+function startSocialRuntime({ pool, telegram, botUsername, connections, orders, publisher, editor, logger = console }) {
   let stopped = false;
   let publishTimer, updateTimer;
   let publishTask, updateTask;
@@ -36,6 +36,7 @@ function startSocialRuntime({ pool, telegram, botUsername, connections, publishe
         if (stopped) break;
         // Advance only after the one-time challenge has been processed or ignored.
         await connections.handleUpdate(update);
+        if (orders) await orders.handleUpdate(update);
         offset = update.update_id + 1;
       }
     } finally {

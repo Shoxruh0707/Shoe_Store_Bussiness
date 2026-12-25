@@ -61,7 +61,7 @@ async function retryFailedJob(pool, storeId, jobId, confirmNotPublished = false)
   if (!result.affectedRows) throw failure('The publication has already changed.');
 }
 
-function createSocialPublisher({ pool, telegram, loadProducts, uploadRoot, logger = console }) {
+function createSocialPublisher({ pool, telegram, loadProducts, uploadRoot, botUsername, logger = console }) {
   async function currentConnection(connection, job) {
     const [[row]] = await connection.execute(`SELECT ti.store_id FROM telegram_integrations ti
       JOIN store s ON s.id=ti.store_id AND s.is_active=TRUE
@@ -115,7 +115,10 @@ function createSocialPublisher({ pool, telegram, loadProducts, uploadRoot, logge
       await connection.execute("UPDATE social_publish_jobs SET sending=TRUE WHERE id=? AND status='processing'", [job.id]);
       let result;
       try {
-        if (telegram.publishPartReceipt) result = await telegram.publishPartReceipt(job.target_chat_id, parts[index], uploadRoot);
+        if (telegram.publishPartReceipt) {
+          const replyMarkup = botUsername ? { inline_keyboard: [[{ text: 'Buyurtma berish', url: `https://t.me/${botUsername}?start=order_${job.id}` }]] } : null;
+          result = await telegram.publishPartReceipt(job.target_chat_id, parts[index], uploadRoot, replyMarkup);
+        }
         else {
           const ids = await telegram.publishPart(job.target_chat_id, parts[index], uploadRoot);
           result = { ids, messages: inferReceipts([parts[index]], ids) };

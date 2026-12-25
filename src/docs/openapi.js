@@ -37,6 +37,8 @@ const schemas = {
     editStatus: { type: 'string', nullable: true, enum: ['pending', 'processing', 'synced', 'warning', 'failed'] },
     editError: { type: 'string', nullable: true }, editedAt: { type: 'string', nullable: true }, editRetryCount: integer,
   }),
+  TelegramOrderItem: object({ orderId: id, productId: id, variantId: id, artNo: string, name: string, colour: string, material: string, size, quantity: integer, unitPrice: money, lineTotal: money }),
+  TelegramOrder: object({ id, customerName: string, phoneNumber: string, latitude: { type: 'number', minimum: -90, maximum: 90 }, longitude: { type: 'number', minimum: -180, maximum: 180 }, status: { type: 'string', enum: ['pending','confirmed','rejected'] }, total: money, handledBy: { ...id, nullable: true }, handledAt: { type: 'string', nullable: true }, createdAt: string, items: array(ref('TelegramOrderItem')) }),
   Error: object({ success: { type: 'boolean', enum: [false] }, error: string, message: string }),
   User: object({ id, fname: string, lname: string, email: { type: 'string', format: 'email', nullable: true }, emailVerifiedAt: { type: 'string', nullable: true }, phoneNumber: { type: 'string', nullable: true }, role: string }),
   Store: object({ id, storeName: string, storeRole: { type: 'string', enum: ['owner', 'manager', 'seller'] }, storeImage: { type: 'string', nullable: true }, description: { type: 'string', nullable: true }, telegramName: { type: 'string', nullable: true }, telegramLink: { type: 'string', nullable: true }, telegramId: { type: 'string', nullable: true }, instagram: { type: 'string', nullable: true } }),
@@ -275,6 +277,15 @@ add('post', '/api/inventory/sold', 'recordSale', 'Sales', 'Record a pair or box 
 add('get', '/api/sold-products', 'listSales', 'Sales', 'List sales for a date', {
   description: member + ' Defaults to the current date in APP_TIMEZONE. Staff see only their own sales; landing costs require manager access. Cancelled sales remain visible.', parameters: [query('date', { type: 'string', format: 'date' }, 'Exact YYYY-MM-DD local calendar date.')],
   schema: envelope(ref('DailySalesData')),
+});
+add('get', '/api/orders', 'listTelegramOrders', 'Orders', 'List Telegram customer orders for the active store', {
+  description: member + ' Every store role can review orders. The response contains customer contact and delivery coordinates; do not expose it across stores.',
+  parameters: [query('status', { type: 'string', enum: ['all','pending','confirmed','rejected'], default: 'all' })], schema: envelope(array(ref('TelegramOrder'))),
+});
+add('patch', '/api/orders/{id}', 'resolveTelegramOrder', 'Orders', 'Confirm or reject a pending Telegram customer order', {
+  description: member + ' Confirming atomically records pair sales and deducts stock after checking availability. Rejection leaves inventory unchanged and notifies the buyer.',
+  parameters: [param()], requestBody: body(object({ status: { type: 'string', enum: ['confirmed','rejected'] } }, ['status']), { status: 'confirmed' }),
+  schema: envelope(object({ id, status: { type: 'string', enum: ['confirmed','rejected'] } })),
 });
 add('post', '/api/sold-products/{id}/cancel', 'cancelSale', 'Sales', 'Cancel a sale and restore inventory', {
   description: manager, parameters: [param('id', { type: 'string', pattern: '^(pair|box)-[0-9]+$', example: 'pair-1' })], schema: envelope(ref('Cancellation')),

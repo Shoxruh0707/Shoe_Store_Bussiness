@@ -69,6 +69,7 @@ const { createTelegramConnections } = require('./src/social/telegram-connection'
 const { enqueueNewProduct, publishingHistory, retryFailedJob, createSocialPublisher } = require('./src/social/publisher');
 const { enqueueProductEdit, retryFailedEdit, createSocialEditor } = require('./src/social/editor');
 const { startSocialRuntime } = require('./src/social/runtime');
+const { createTelegramOrders } = require('./src/social/telegram-orders');
 const { instagramConfig, createInstagramClient } = require('./src/social/instagram-api');
 const { createInstagramAccounts } = require('./src/social/instagram-accounts');
 const { enqueueInstagramProduct, createInstagramPublishing, startInstagramRuntime } = require('./src/social/instagram-publishing');
@@ -87,6 +88,7 @@ if (!telegram && env.TELEGRAM_PUBLISHING_ENABLED === 'true') {
   }
 }
 const telegramConnections = createTelegramConnections({ pool, telegram, botUsername: telegram ? telegramBotUsername : null, clock });
+const telegramOrders = createTelegramOrders({ pool, telegram, botUsername: telegramBotUsername, logger, clock });
 
 const publishingDependencies = { pool, telegram, uploadRoot: UPLOAD_DIR, logger,
     async loadProducts(productId, storeId) {
@@ -100,9 +102,9 @@ const publishingDependencies = { pool, telegram, uploadRoot: UPLOAD_DIR, logger,
 };
 const socialStarters = [];
 if (telegram && telegramBotUsername) {
-  const publisher = createSocialPublisher(publishingDependencies);
+  const publisher = createSocialPublisher({ ...publishingDependencies, botUsername: telegramBotUsername });
   const editor = createSocialEditor(publishingDependencies);
-  socialStarters.push(() => startSocialRuntime({ pool, telegram, botUsername: telegramBotUsername, connections: telegramConnections, publisher, editor, logger }));
+  socialStarters.push(() => startSocialRuntime({ pool, telegram, botUsername: telegramBotUsername, connections: telegramConnections, orders: telegramOrders, publisher, editor, logger }));
 }
 const instagramClient = instagram ? createInstagramClient(instagram) : null;
 const instagramAccounts = createInstagramAccounts({ pool, config: instagram, client: instagramClient, clock });
@@ -1679,6 +1681,19 @@ route("get", "/api/health", async (request, response) => {
 
 route("get", "/api/integrations/telegram", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
   apiData(response, await telegramConnections.status(currentStoreId(request)));
+});
+
+route("get", "/api/orders", requireAuth, requireStoreOwner, async (request, response) => {
+  const status = typeof request.query.status === 'string' ? request.query.status : 'all';
+  apiData(response, await telegramOrders.list(currentStoreId(request), status));
+});
+
+route("patch", "/api/orders/:id", requireAuth, requireStoreOwner, async (request, response) => {
+  const orderId = positiveId(request.params.id);
+  if (!orderId) return apiMessage(response, 'Buyurtma raqami noto‘g‘ri.', 400);
+  const status = request.body?.status;
+  if (!['confirmed', 'rejected'].includes(status)) return apiMessage(response, 'Buyurtma holati noto‘g‘ri.', 400);
+  apiData(response, await telegramOrders.setStatus(currentStoreId(request), orderId, status, request.user.id));
 });
 
 route("post", "/api/integrations/telegram/connect", requireAuth, requireStoreOwner, requireStoreOwnerRole, async (request, response) => {
