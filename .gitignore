@@ -8,6 +8,7 @@ npm-debug.log*
 
 .venv
 logs/
+web-dist/
 .local-test/
 .worktrees/
 .superpowers/sdd/

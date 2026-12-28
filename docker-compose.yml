@@ -128,6 +128,7 @@ services:
       - "443:443"
     volumes:
       - ./docker/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./web-static:/srv/ombor-web:ro
       - caddy_data:/data
       - caddy_config:/config
     depends_on:

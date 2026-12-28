@@ -12,6 +12,7 @@ For frontend or AI-agent integration, read the [complete API integration guide](
 - `scripts/migrate.js`: explicit migration status/apply command.
 - `public/uploads/`: persistent product media served from `/uploads`.
 - `docker-compose.yml`: MySQL, one-shot migrator, backend, and Caddy HTTPS proxy.
+- `web-static/`: exported Ombor web app served by Caddy at the domain root; `/api` and `/uploads` continue to use the backend.
 
 Application startup checks migration readiness and fails before listening when schema work is pending. It never changes the schema automatically.
 
@@ -34,6 +35,12 @@ npm.cmd start
 ```
 
 The API listens on `http://127.0.0.1:3000` by default. `GET /api/health` checks database connectivity.
+
+### iPhone and browser app
+
+The same mobile source is exported as a static website and served at `https://ombor.me`. It uses the backend's same-origin HTTP-only session cookie, so Safari can log in without exposing the session to JavaScript. The website supports product, inventory, sales, profile, and Telegram orders workflows. Product dictation remains Android-only.
+
+The current static export is checked into `web-static/` so the existing Docker Compose deployment can serve it without another service or a second domain. When updating the web client, run `npm run build:web` in the companion app's `mobile` directory, replace this directory's files with the generated `mobile/dist` contents, and commit the updated export. Then run `docker compose up -d --build` on the server. Safari users can open `https://ombor.me`; they can use **Share → Add to Home Screen** to launch it like an app.
 
 For the Android Wi-Fi build, run `run-wifi.ps1` from the companion
 `AdminShoeStoreApp` checkout. It starts this API on the PC's Wi-Fi address
