@@ -11,8 +11,7 @@ function createApp({ pool, config = {}, clock = Date.now, uploads = {}, logger =
 const env = config;
 async function testConnection() { const connection = await pool.getConnection(); try { await connection.ping(); } finally { connection.release(); } }
 const app = express();
-const lanMode = env.NODE_ENV === "development" && Boolean(env.OMBOR_LAN_APK);
-app.set("trust proxy", lanMode ? false : 1);
+app.set("trust proxy", 1);
 function route(method, url, ...handlers) {
   app[method](url, ...handlers.map(handler => (request, response, next) => {
     try { Promise.resolve(handler(request, response, next)).catch(next); } catch (error) { next(error); }
@@ -141,26 +140,6 @@ fs.mkdirSync(TEMP_UPLOAD_DIR, { recursive: true });
 app.use(express.json({ limit: "25mb" }));
 require("./src/docs/swagger").mountSwagger(app, env);
 app.use("/uploads", express.static(UPLOAD_DIR));
-
-if (lanMode) {
-  app.get("/", (_request, response) => {
-    response.set("Cache-Control", "no-store").send(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ombor Wi-Fi</title></head>
-<body><main><h1>Ombor Wi-Fi</h1>
-<p><a href="/download/ombor-wifi.apk">Download the Android APK</a></p>
-<p>Open the downloaded file to install it, then keep your phone on the same Wi-Fi as this PC.</p>
-</main></body></html>`);
-  });
-  app.get("/download/ombor-wifi.apk", (_request, response, next) => {
-    response.set("Cache-Control", "no-store");
-    response.type("application/vnd.android.package-archive");
-    response.download(env.OMBOR_LAN_APK, "Ombor-WiFi.apk", error => {
-      if (error) next(error);
-    });
-  });
-}
 
 app.use((request, response, next) => {
   const origin = request.get("Origin");
@@ -3018,11 +2997,6 @@ module.exports = { createApp };
 if (require.main === module) {
   require("dotenv").config();
   const { readConfig } = require("./src/config");
-  const lanMode = process.env.NODE_ENV === "development" && process.env.OMBOR_LAN_APK;
-  if (lanMode && !["localhost", "127.0.0.1", "::1"].includes(process.env.DB_HOST || "127.0.0.1")) {
-    console.error("Ombor Wi-Fi requires a database on this PC.");
-    process.exit(1);
-  }
   const { pool } = require("./src/db");
   const { startServer } = require("./src/runtime");
   const uploads = { rootDir: path.join(__dirname, "public", "uploads"), tempDir: path.join(__dirname, "public", "uploads", "temp") };
@@ -3032,8 +3006,7 @@ if (require.main === module) {
   }).then(({server, close}) => {
     console.log("Inventory app listening on port " + server.address().port);
     for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => close().then(() => process.exit(0)).catch(() => process.exit(1)));
-  }).catch(error => {
-    if (lanMode && error.code) console.error("Ombor Wi-Fi startup error:", error.code);
+  }).catch(() => {
     console.error("Backend startup failed; check database and configuration.");
     process.exitCode = 1;
   });

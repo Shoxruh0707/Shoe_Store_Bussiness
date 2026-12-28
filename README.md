@@ -42,10 +42,6 @@ The same mobile source is exported as a static website and served at `https://om
 
 The current static export is checked into `web-static/` so the existing Docker Compose deployment can serve it without another service or a second domain. When updating the web client, run `npm run build:web` in the companion app's `mobile` directory, replace this directory's files with the generated `mobile/dist` contents, and commit the updated export. Then run `docker compose up -d --build` on the server. Safari users can open `https://ombor.me`; they can use **Share → Add to Home Screen** to launch it like an app.
 
-For the Android Wi-Fi build, run `run-wifi.ps1` from the companion
-`AdminShoeStoreApp` checkout. It starts this API on the PC's Wi-Fi address
-on port 4173 and enables the download page for that LAN run.
-
 ### Telegram channel publishing
 
 Apply database migration `0004-social-publishing`. Configure the one official bot in the backend's private `.env` (or equivalent deployment secrets):
