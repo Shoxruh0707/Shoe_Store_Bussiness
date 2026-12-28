@@ -37,7 +37,7 @@ const schemas = {
     editStatus: { type: 'string', nullable: true, enum: ['pending', 'processing', 'synced', 'warning', 'failed'] },
     editError: { type: 'string', nullable: true }, editedAt: { type: 'string', nullable: true }, editRetryCount: integer,
   }),
-  TelegramOrderItem: object({ orderId: id, productId: id, variantId: id, artNo: string, name: string, colour: string, material: string, size, quantity: integer, unitPrice: money, lineTotal: money }),
+  TelegramOrderItem: object({ orderId: id, productId: id, variantId: id, artNo: string, name: string, colour: string, material: string, size, quantity: integer, unitPrice: money, lineTotal: money, imagePath: { type: 'string', nullable: true } }),
   TelegramOrder: object({ id, customerName: string, phoneNumber: string, latitude: { type: 'number', minimum: -90, maximum: 90 }, longitude: { type: 'number', minimum: -180, maximum: 180 }, status: { type: 'string', enum: ['pending','confirmed','rejected'] }, total: money, handledBy: { ...id, nullable: true }, handledAt: { type: 'string', nullable: true }, createdAt: string, items: array(ref('TelegramOrderItem')) }),
   Error: object({ success: { type: 'boolean', enum: [false] }, error: string, message: string }),
   User: object({ id, fname: string, lname: string, email: { type: 'string', format: 'email', nullable: true }, emailVerifiedAt: { type: 'string', nullable: true }, phoneNumber: { type: 'string', nullable: true }, role: string }),

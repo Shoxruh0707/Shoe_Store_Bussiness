@@ -252,7 +252,14 @@ function createTelegramOrders({ pool, telegram, botUsername, uploadRoot, logger 
     const [orders] = await pool.execute(`SELECT id,customer_name AS customerName,phone_number AS phoneNumber,location_lat AS latitude,location_lon AS longitude,status,total,handled_by AS handledBy,handled_at AS handledAt,created_at AS createdAt FROM telegram_orders WHERE store_id=? ${status==='all'?'': 'AND status=?'} ORDER BY created_at DESC,id DESC LIMIT 200`, status==='all'?[storeId]:[storeId,status]);
     if (!orders.length) return [];
     const placeholders=orders.map(()=>'?').join(',');
-    const [items] = await pool.execute(`SELECT order_id AS orderId,product_id AS productId,product_variant_id AS variantId,art_no AS artNo,product_name AS name,colour,material,size,quantity,unit_price AS unitPrice,line_total AS lineTotal FROM telegram_order_items WHERE order_id IN (${placeholders}) ORDER BY order_id,id`, orders.map(x=>x.id));
+    const [items] = await pool.execute(`SELECT oi.order_id AS orderId,oi.product_id AS productId,oi.product_variant_id AS variantId,
+      oi.art_no AS artNo,oi.product_name AS name,oi.colour,oi.material,oi.size,oi.quantity,
+      oi.unit_price AS unitPrice,oi.line_total AS lineTotal,
+      (SELECT pi.image_path FROM product_images pi JOIN product_variant pv ON pv.id=pi.product_variant_id
+        WHERE pv.product_id=oi.product_id AND pv.store_id=o.store_id
+        ORDER BY CASE WHEN pv.id=oi.product_variant_id THEN 0 ELSE 1 END,pv.id,pi.sort_order,pi.id LIMIT 1) AS imagePath
+      FROM telegram_order_items oi JOIN telegram_orders o ON o.id=oi.order_id
+      WHERE oi.order_id IN (${placeholders}) ORDER BY oi.order_id,oi.id`, orders.map(x=>x.id));
     const byOrder=new Map(); for(const item of items){ const a=byOrder.get(item.orderId)||[]; a.push({...item,quantity:number(item.quantity),unitPrice:number(item.unitPrice),lineTotal:number(item.lineTotal)}); byOrder.set(item.orderId,a); }
     return orders.map(order=>({...order,id:number(order.id),latitude:Number(order.latitude),longitude:Number(order.longitude),total:number(order.total),items:byOrder.get(order.id)||[]}));
   }
