@@ -83,7 +83,11 @@ function createTelegramOrders({ pool, telegram, botUsername, logger = console, c
     const connection = await pool.getConnection();
     try {
       const job = await productForJob(connection, jobId);
-      if (!job || String(job.target_chat_id) !== String(chatId)) return send(chatId, 'Bu e’lon faol mahsulotga tegishli emas.');
+      // The deep link opens the bot in the customer's private chat. Its chat ID
+      // is therefore different from the channel ID stored on the publication.
+      // productForJob already verifies that this is a published Telegram job
+      // for an active store and its currently connected channel.
+      if (!job) return send(chatId, 'Bu e’lon faol mahsulotga tegishli emas.');
       await connection.beginTransaction();
       const [drafts] = await connection.execute(`SELECT * FROM telegram_order_drafts WHERE store_id=? AND telegram_user_id=? AND status IN ('shopping','awaiting_contact','awaiting_location') AND expires_at>CURRENT_TIMESTAMP ORDER BY id DESC LIMIT 1 FOR UPDATE`, [job.store_id, String(userId)]);
       let draft = drafts[0];
