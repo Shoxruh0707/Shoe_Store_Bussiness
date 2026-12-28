@@ -38,7 +38,7 @@ The API listens on `http://127.0.0.1:3000` by default. `GET /api/health` checks 
 
 ### iPhone and browser app
 
-The same mobile source is exported as a static website and served at `https://ombor.me`. It uses the backend's same-origin HTTP-only session cookie, so Safari can log in without exposing the session to JavaScript. The website supports product, inventory, sales, profile, and Telegram orders workflows. Product dictation remains Android-only.
+The same mobile source is exported as a static website and served at `https://ombor.me`. It uses the backend's same-origin HTTP-only session cookie, so Safari can log in without exposing the session to JavaScript. The website supports product, inventory, sales, profile, and Telegram orders workflows. Product dictation uses the same Uzbek TinyASR model through WebAssembly; the first use downloads about 33 MB and caches it on the device for local transcription.
 
 The current static export is checked into `web-static/` so the existing Docker Compose deployment can serve it without another service or a second domain. When updating the web client, run `npm run build:web` in the companion app's `mobile` directory, replace this directory's files with the generated `mobile/dist` contents, and commit the updated export. Then run `docker compose up -d --build` on the server. Safari users can open `https://ombor.me`; they can use **Share → Add to Home Screen** to launch it like an app.
 
