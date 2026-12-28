@@ -1,14 +1,13 @@
 const crypto = require('node:crypto');
 const { enqueueProductEdit } = require('./editor');
 
-const MAX_ITEM_QUANTITY = 20;
 const OPEN = new Set(['shopping', 'awaiting_contact', 'awaiting_location']);
 const callback = (value) => ({ inline_keyboard: value });
 const button = (text, data) => ({ text, callback_data: data });
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), { expose: true, statusCode });
 const number = (value) => Number(value || 0);
 
-function createTelegramOrders({ pool, telegram, botUsername, logger = console, clock = Date.now }) {
+function createTelegramOrders({ pool, telegram, botUsername, uploadRoot, logger = console, clock = Date.now }) {
   function botUrl() { return `https://t.me/${botUsername}`; }
   async function send(chatId, text, markup) {
     if (!telegram?.sendMessage) return;
@@ -74,7 +73,7 @@ function createTelegramOrders({ pool, telegram, botUsername, logger = console, c
     if (!items.length) return send(chatId, 'Savatingiz bo‘sh. Mahsulot e’lonidagi Buyurtma berish tugmasini bosing.');
     const total = items.reduce((sum, x) => sum + number(x.unit_price) * number(x.quantity), 0);
     const text = ['🛒 Savatingiz:', ...items.map(x => `${x.art_no} · ${x.product_name}\n${x.colour} · ${x.material} · ${x.size} | ${x.quantity} × ${number(x.unit_price).toLocaleString('uz-UZ')} so‘m`), `Jami: ${total.toLocaleString('uz-UZ')} so‘m`].join('\n\n');
-    const rows = items.map(x => [button(`− ${x.art_no} ${x.size}`, `i|${draft.token}|${x.id}|d`), button(`${x.quantity} juft`, `noop`), button('+', `i|${draft.token}|${x.id}|u`)]);
+    const rows = items.map(x => [button(`Olib tashlash - ${x.art_no} - ${x.size}`, `i|${draft.token}|${x.id}|r`)]);
     rows.push([{ text: 'Yana mahsulot qo‘shish', url: storeChannel || botUrl() }]);
     rows.push([button('Buyurtmani rasmiylashtirish', `c|${draft.token}`)]);
     await send(chatId, text, callback(rows));
@@ -101,6 +100,17 @@ function createTelegramOrders({ pool, telegram, botUsername, logger = console, c
         draft = { id: result.insertId, token, store_id: job.store_id, active_job_id: jobId };
       }
       await connection.commit();
+      const [photoRows] = await connection.execute(`SELECT pi.image_path AS path
+        FROM product_images pi JOIN product_variant pv ON pv.id=pi.product_variant_id
+        WHERE pv.product_id=? AND pv.store_id=? GROUP BY pi.image_path
+        ORDER BY MIN(pv.id),MIN(pi.sort_order),MIN(pi.id)`, [job.product_id, job.store_id]);
+      if (photoRows.length && typeof telegram?.sendPhotos === 'function') {
+        try {
+          await telegram.sendPhotos(chatId, photoRows.map(row => row.path), `${job.name} - Artikul: ${job.art_no}`, uploadRoot);
+        } catch (error) {
+          logger.error?.({ event: 'telegram_order_product_photos_failed', jobId, code: String(error?.code || error?.name || 'error').slice(0,80) });
+        }
+      }
       const [variants] = await connection.execute(`SELECT pv.id,c.colour_name AS colour,m.material_type AS material FROM product_variant pv JOIN colours c ON c.id=pv.colour_id JOIN materials m ON m.id=pv.material_id WHERE pv.product_id=? AND pv.store_id=? ORDER BY pv.id`, [job.product_id, job.store_id]);
       if (!variants.length) return send(chatId, 'Bu mahsulotda variant mavjud emas.');
       await send(chatId, `🛍 ${job.name} · ${job.art_no}\nVariantni tanlang:`, callback(variants.map(v => [button(`${v.colour} · ${v.material}`, `v|${draft.token}|${v.id}`)])));
@@ -128,10 +138,9 @@ function createTelegramOrders({ pool, telegram, botUsername, logger = console, c
         const [rows] = await connection.execute(`SELECT j.product_id,p.art_no,p.name,pv.price,c.colour_name AS colour,m.material_type AS material,i.quantity FROM social_publish_jobs j JOIN products p ON p.id=j.product_id JOIN product_variant pv ON pv.id=? AND pv.product_id=p.id AND pv.store_id=j.store_id JOIN colours c ON c.id=pv.colour_id JOIN materials m ON m.id=pv.material_id JOIN inventory i ON i.product_variant_id=pv.id AND i.store_id=j.store_id AND i.size=? WHERE j.id=? AND j.store_id=? AND j.status='published' FOR UPDATE`, [parts[2], parts[3], draft.active_job_id, draft.store_id]);
         const row = rows[0];
         if (!row || number(row.quantity) < 1) return answer(cq.id, 'Bu o‘lcham tugagan.');
-        const [existing] = await connection.execute('SELECT id,quantity FROM telegram_order_draft_items WHERE draft_id=? AND product_variant_id=? AND size=? FOR UPDATE', [draft.id, parts[2], parts[3]]);
-        if (existing[0] && number(existing[0].quantity) >= Math.min(MAX_ITEM_QUANTITY, number(row.quantity))) return answer(cq.id, 'Savatdagi miqdor ombordagi qoldiqdan oshmasligi kerak.');
-        if (existing[0]) await connection.execute('UPDATE telegram_order_draft_items SET quantity=quantity+1,source_job_id=? WHERE id=?', [draft.active_job_id, existing[0].id]);
-        else await connection.execute(`INSERT INTO telegram_order_draft_items (draft_id,source_job_id,product_id,product_variant_id,art_no,product_name,colour,material,size,quantity,unit_price) VALUES (?,?,?,?,?,?,?,?,?,1,?)`, [draft.id, draft.active_job_id, row.product_id, parts[2], row.art_no, row.name, row.colour, row.material, parts[3], row.price]);
+        const [existing] = await connection.execute('SELECT id FROM telegram_order_draft_items WHERE draft_id=? AND product_id=? FOR UPDATE', [draft.id, row.product_id]);
+        if (existing[0]) return answer(cq.id, "Bu mahsulot savatda bor. Boshqa olcham uchun avval uni savatdan olib tashlang.");
+        await connection.execute(`INSERT INTO telegram_order_draft_items (draft_id,source_job_id,product_id,product_variant_id,art_no,product_name,colour,material,size,quantity,unit_price) VALUES (?,?,?,?,?,?,?,?,?,1,?)`, [draft.id, draft.active_job_id, row.product_id, parts[2], row.art_no, row.name, row.colour, row.material, parts[3], row.price]);
         await connection.execute('UPDATE telegram_order_drafts SET expires_at=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL 24 HOUR) WHERE id=?', [draft.id]);
         await connection.commit();
         const items = await cart(connection, draft.id);
@@ -139,18 +148,12 @@ function createTelegramOrders({ pool, telegram, botUsername, logger = console, c
         await answer(cq.id, 'Savatga qo‘shildi');
         return showCart(chatId, draft, items, store?.channel_link_telegram || null);
       }
-      if (parts[0] === 'i' && parts.length === 4 && /^\d+$/.test(parts[2]) && ['u','d'].includes(parts[3])) {
+      if (parts[0] === 'i' && parts.length === 4 && /^\d+$/.test(parts[2]) && parts[3] === 'r') {
         const draft = await loadDraft(connection, parts[1], userId, chatId, true);
         if (!draft || draft.status !== 'shopping') return answer(cq.id, 'Savat eskirgan.');
         const [[item]] = await connection.execute('SELECT * FROM telegram_order_draft_items WHERE id=? AND draft_id=? FOR UPDATE', [parts[2], draft.id]);
         if (!item) return answer(cq.id, 'Mahsulot topilmadi.');
-        if (parts[3] === 'd' && number(item.quantity) <= 1) await connection.execute('DELETE FROM telegram_order_draft_items WHERE id=?', [item.id]);
-        else if (parts[3] === 'd') await connection.execute('UPDATE telegram_order_draft_items SET quantity=quantity-1 WHERE id=?', [item.id]);
-        else {
-          const [[stock]] = await connection.execute('SELECT quantity FROM inventory WHERE store_id=? AND product_variant_id=? AND size=? FOR UPDATE', [draft.store_id, item.product_variant_id, item.size]);
-          if (!stock || number(item.quantity) >= Math.min(MAX_ITEM_QUANTITY, number(stock.quantity))) return answer(cq.id, 'Savatdagi miqdor ombordagi qoldiqdan oshmasligi kerak.');
-          await connection.execute('UPDATE telegram_order_draft_items SET quantity=quantity+1 WHERE id=?', [item.id]);
-        }
+        await connection.execute('DELETE FROM telegram_order_draft_items WHERE id=?', [item.id]);
         await connection.commit();
         const items = await cart(connection, draft.id);
         const [[store]] = await connection.execute('SELECT channel_link_telegram FROM store WHERE id=?', [draft.store_id]);

@@ -87,7 +87,7 @@ if (!telegram && env.TELEGRAM_PUBLISHING_ENABLED === 'true') {
   }
 }
 const telegramConnections = createTelegramConnections({ pool, telegram, botUsername: telegram ? telegramBotUsername : null, clock });
-const telegramOrders = createTelegramOrders({ pool, telegram, botUsername: telegramBotUsername, logger, clock });
+const telegramOrders = createTelegramOrders({ pool, telegram, botUsername: telegramBotUsername, uploadRoot: UPLOAD_DIR, logger, clock });
 
 const publishingDependencies = { pool, telegram, uploadRoot: UPLOAD_DIR, logger,
     async loadProducts(productId, storeId) {

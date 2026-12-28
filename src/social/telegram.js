@@ -333,6 +333,15 @@ function createTelegramClient({ token, username, fetcher = fetch } = {}) {
     return messageId(result);
   }
 
+  async function sendPhotos(chatId, storedPaths, caption, uploadRoot) {
+    const paths = [...new Set((Array.isArray(storedPaths) ? storedPaths : []).filter((path) =>
+      typeof path === 'string' && path.startsWith('/uploads/')))];
+    for (let index = 0; index < paths.length; index += 10) {
+      const part = { photos: paths.slice(index, index + 10), text: index === 0 ? caption : '' };
+      await publishPartReceipt(chatId, part, uploadRoot);
+    }
+  }
+
   async function answerCallbackQuery(callbackQueryId, text) {
     if (typeof callbackQueryId !== 'string' || !callbackQueryId || callbackQueryId.length > 128) {
       throw new TelegramError('Telegram callback query is invalid.');
@@ -376,6 +385,7 @@ function createTelegramClient({ token, username, fetcher = fetch } = {}) {
       return request('getUpdates', { offset, timeout, allowed_updates: ['message', 'callback_query'] }, Array.isArray, false, deadline);
     },
     sendMessage,
+    sendPhotos,
     answerCallbackQuery,
     publishPart,
     publishPartReceipt,
