@@ -88,7 +88,7 @@ function createTelegramOrders({ pool, telegram, botUsername, uploadRoot, logger 
       // for an active store and its currently connected channel.
       if (!job) return send(chatId, 'Bu e’lon faol mahsulotga tegishli emas.');
       await connection.beginTransaction();
-      const [drafts] = await connection.execute(`SELECT * FROM telegram_order_drafts WHERE store_id=? AND telegram_user_id=? AND status IN ('shopping','awaiting_contact','awaiting_location') AND expires_at>CURRENT_TIMESTAMP ORDER BY id DESC LIMIT 1 FOR UPDATE`, [job.store_id, String(userId)]);
+      const [drafts] = await connection.execute(`SELECT * FROM telegram_order_drafts WHERE store_id=? AND telegram_user_id=? AND checkout_mode='bot' AND status IN ('shopping','awaiting_contact','awaiting_location') AND expires_at>CURRENT_TIMESTAMP ORDER BY id DESC LIMIT 1 FOR UPDATE`, [job.store_id, String(userId)]);
       let draft = drafts[0];
       if (draft && draft.status !== 'shopping') { await connection.rollback(); return send(chatId, 'Avval boshlangan checkoutni yakunlang yoki /start orqali yangi buyurtma yarating.'); }
       if (draft) {
@@ -202,7 +202,7 @@ function createTelegramOrders({ pool, telegram, botUsername, uploadRoot, logger 
     let response;
     try {
       await connection.beginTransaction();
-      const [rows] = await connection.execute(`SELECT * FROM telegram_order_drafts WHERE telegram_user_id=? AND telegram_chat_id=? AND status IN ('awaiting_contact','awaiting_location') AND expires_at>CURRENT_TIMESTAMP ORDER BY id DESC LIMIT 1 FOR UPDATE`, [String(from.id), String(chat.id)]);
+      const [rows] = await connection.execute(`SELECT * FROM telegram_order_drafts WHERE telegram_user_id=? AND telegram_chat_id=? AND status IN ('awaiting_contact','awaiting_location') AND expires_at>CURRENT_TIMESTAMP ORDER BY updated_at DESC,id DESC LIMIT 1 FOR UPDATE`, [String(from.id), String(chat.id)]);
       const draft = rows[0];
       if (!draft) { await connection.rollback(); return false; }
       if (message.contact) {
@@ -211,6 +211,12 @@ function createTelegramOrders({ pool, telegram, botUsername, uploadRoot, logger 
         if (draft.status !== 'awaiting_contact' || !/^\+?[0-9 ()-]{7,20}$/.test(String(contact.phone_number || ''))) { await connection.rollback(); return true; }
         const phone = String(contact.phone_number).replace(/[ ()-]/g, '');
         const name = [contact.first_name || from.first_name, contact.last_name || from.last_name].filter(Boolean).join(' ').slice(0,120) || String(from.id);
+        if (draft.checkout_mode === 'miniapp') {
+          await connection.execute("UPDATE telegram_order_drafts SET customer_name=?,phone_number=?,status='shopping',expires_at=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL 24 HOUR) WHERE id=?", [name, phone, draft.id]);
+          await connection.commit();
+          await send(chat.id, 'Telefon raqamingiz Mini App buyurtmasiga qo‘shildi. Yetkazib berishni Mini Appda davom ettiring.');
+          return true;
+        }
         await connection.execute(`UPDATE telegram_order_drafts SET customer_name=?,phone_number=?,status='awaiting_location',expires_at=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL 1 HOUR) WHERE id=?`, [name, phone, draft.id]);
         await connection.commit();
         await send(chat.id, 'Yetkazib berish manzilingizni lokatsiya sifatida yuboring:', { keyboard: [[{ text: 'Lokatsiyani yuborish', request_location: true }]], resize_keyboard: true, one_time_keyboard: true });
@@ -249,7 +255,10 @@ function createTelegramOrders({ pool, telegram, botUsername, uploadRoot, logger 
   }
   async function list(storeId, status = 'all') {
     if (!['all','pending','confirmed','rejected'].includes(status)) throw fail('Buyurtma holati noto‘g‘ri.');
-    const [orders] = await pool.execute(`SELECT id,customer_name AS customerName,phone_number AS phoneNumber,location_lat AS latitude,location_lon AS longitude,status,total,handled_by AS handledBy,handled_at AS handledAt,created_at AS createdAt FROM telegram_orders WHERE store_id=? ${status==='all'?'': 'AND status=?'} ORDER BY created_at DESC,id DESC LIMIT 200`, status==='all'?[storeId]:[storeId,status]);
+    const [orders] = await pool.execute(`SELECT id,customer_name AS customerName,phone_number AS phoneNumber,location_lat AS latitude,location_lon AS longitude,
+      delivery_method AS deliveryMethod,delivery_address AS deliveryAddress,uzpost_branch_index AS uzpostBranchIndex,
+      uzpost_branch_name AS uzpostBranchName,uzpost_branch_address AS uzpostBranchAddress,status,total,handled_by AS handledBy,handled_at AS handledAt,created_at AS createdAt
+      FROM telegram_orders WHERE store_id=? ${status==='all'?'': 'AND status=?'} ORDER BY created_at DESC,id DESC LIMIT 200`, status==='all'?[storeId]:[storeId,status]);
     if (!orders.length) return [];
     const placeholders=orders.map(()=>'?').join(',');
     const [items] = await pool.execute(`SELECT oi.order_id AS orderId,oi.product_id AS productId,oi.product_variant_id AS variantId,

@@ -38,7 +38,13 @@ const schemas = {
     editError: { type: 'string', nullable: true }, editedAt: { type: 'string', nullable: true }, editRetryCount: integer,
   }),
   TelegramOrderItem: object({ orderId: id, productId: id, variantId: id, artNo: string, name: string, colour: string, material: string, size, quantity: integer, unitPrice: money, lineTotal: money, imagePath: { type: 'string', nullable: true } }),
-  TelegramOrder: object({ id, customerName: string, phoneNumber: string, latitude: { type: 'number', minimum: -90, maximum: 90 }, longitude: { type: 'number', minimum: -180, maximum: 180 }, status: { type: 'string', enum: ['pending','confirmed','rejected'] }, total: money, handledBy: { ...id, nullable: true }, handledAt: { type: 'string', nullable: true }, createdAt: string, items: array(ref('TelegramOrderItem')) }),
+  TelegramOrder: object({ id, customerName: string, phoneNumber: string, latitude: { type: 'number', minimum: -90, maximum: 90 }, longitude: { type: 'number', minimum: -180, maximum: 180 }, deliveryMethod: { type: 'string', enum: ['yandex','uzpost'], nullable: true }, deliveryAddress: { type: 'string', nullable: true }, uzpostBranchIndex: { type: 'string', nullable: true }, uzpostBranchName: { type: 'string', nullable: true }, uzpostBranchAddress: { type: 'string', nullable: true }, status: { type: 'string', enum: ['pending','confirmed','rejected'] }, total: money, handledBy: { ...id, nullable: true }, handledAt: { type: 'string', nullable: true }, createdAt: string, items: array(ref('TelegramOrderItem')) }),
+  MiniAppVariant: object({ variantId: id, colour: string, material: string, price: money, sizes: array(object({ size, quantity: integer })) }),
+  MiniAppProduct: object({ jobId: id, productId: id, artNo: string, name: string, type: string, images: array(string), variants: array(ref('MiniAppVariant')) }),
+  MiniAppDraft: object({ token: string, status: string, storeName: string, customerName: string, phoneNumber: string, activeJobId: id,
+    delivery: { type: 'object', nullable: true, properties: { method: { type: 'string', enum: ['yandex','uzpost'] }, address: string, latitude: { type: 'number', nullable: true }, longitude: { type: 'number', nullable: true }, branchIndex: { type: 'string', nullable: true }, branchName: { type: 'string', nullable: true }, branchAddress: { type: 'string', nullable: true } } },
+    items: array(object({ id, sourceJobId: id, productId: id, variantId: id, artNo: string, name: string, colour: string, material: string, size, quantity: integer, unitPrice: money })),
+    products: array(ref('MiniAppProduct')) }),
   Error: object({ success: { type: 'boolean', enum: [false] }, error: string, message: string }),
   User: object({ id, fname: string, lname: string, email: { type: 'string', format: 'email', nullable: true }, emailVerifiedAt: { type: 'string', nullable: true }, phoneNumber: { type: 'string', nullable: true }, role: string }),
   Store: object({ id, storeName: string, storeRole: { type: 'string', enum: ['owner', 'manager', 'seller'] }, storeImage: { type: 'string', nullable: true }, description: { type: 'string', nullable: true }, telegramName: { type: 'string', nullable: true }, telegramLink: { type: 'string', nullable: true }, telegramId: { type: 'string', nullable: true }, instagram: { type: 'string', nullable: true } }),
@@ -281,6 +287,38 @@ add('get', '/api/sold-products', 'listSales', 'Sales', 'List sales for a date', 
 add('get', '/api/orders', 'listTelegramOrders', 'Orders', 'List Telegram customer orders for the active store', {
   description: member + ' Every store role can review orders. The response contains customer contact and delivery coordinates; do not expose it across stores.',
   parameters: [query('status', { type: 'string', enum: ['all','pending','confirmed','rejected'], default: 'all' })], schema: envelope(array(ref('TelegramOrder'))),
+});
+const miniAppIdentityHeader = [{ name: 'X-Telegram-Init-Data', in: 'header', required: true, schema: string, description: 'Raw Telegram.WebApp.initData. The backend validates its HMAC and age.' }];
+add('post', '/api/telegram/miniapp/bootstrap', 'bootstrapTelegramMiniAppOrder', 'Telegram Mini App', 'Create or resume a store-scoped customer checkout from the signed Telegram start parameter', {
+  public: true, status: 201, parameters: miniAppIdentityHeader, schema: envelope(ref('MiniAppDraft')),
+});
+add('get', '/api/telegram/miniapp/draft/{token}', 'getTelegramMiniAppDraft', 'Telegram Mini App', 'Read the signed Telegram user’s checkout draft', {
+  public: true, parameters: [...miniAppIdentityHeader, param('token', string)], schema: envelope(ref('MiniAppDraft')),
+});
+add('get', '/api/telegram/miniapp/draft/{token}/contact', 'getTelegramMiniAppContactStatus', 'Telegram Mini App', 'Read the shared-contact status without reloading the product catalog', {
+  public: true, parameters: [...miniAppIdentityHeader, param('token', string)], schema: envelope(object({ contactReady: { type: 'boolean' }, phoneNumber: string, customerName: string })),
+});
+add('post', '/api/telegram/miniapp/draft/{token}/items', 'addTelegramMiniAppOrderItem', 'Telegram Mini App', 'Add one available product variant and size to the seller-scoped cart', {
+  public: true, status: 201, parameters: [...miniAppIdentityHeader, param('token', string)], requestBody: body(object({ jobId: id, variantId: id, size }, ['jobId','variantId','size'])), schema: envelope(ref('MiniAppDraft')),
+});
+add('delete', '/api/telegram/miniapp/draft/{token}/items/{itemId}', 'removeTelegramMiniAppOrderItem', 'Telegram Mini App', 'Remove one item belonging to the signed user’s draft', {
+  public: true, parameters: [...miniAppIdentityHeader, param('token', string), param('itemId')], schema: envelope(ref('MiniAppDraft')),
+});
+add('post', '/api/telegram/miniapp/draft/{token}/contact', 'requestTelegramMiniAppContact', 'Telegram Mini App', 'Prepare the draft to receive the contact shared through Telegram.WebApp.requestContact', {
+  public: true, status: 202, parameters: [...miniAppIdentityHeader, param('token', string)], schema: envelope(object({ awaitingContact: { type: 'boolean' } })),
+});
+add('put', '/api/telegram/miniapp/draft/{token}/delivery', 'setTelegramMiniAppDelivery', 'Telegram Mini App', 'Save a Yandex destination or an explicitly selected UzPost branch', {
+  public: true, parameters: [...miniAppIdentityHeader, param('token', string)],
+  requestBody: body(object({ method: { type: 'string', enum: ['yandex','uzpost'] }, latitude: { type: 'number' }, longitude: { type: 'number' }, address: string, branchIndex: string }, ['method'])), schema: envelope(ref('MiniAppDraft')),
+});
+add('post', '/api/telegram/miniapp/draft/{token}/submit', 'submitTelegramMiniAppOrder', 'Telegram Mini App', 'Create a pending seller-confirmation order after server-side stock and price validation; no payment is collected', {
+  public: true, status: 201, parameters: [...miniAppIdentityHeader, param('token', string)], schema: envelope(object({ id, total: money, status: { type: 'string', enum: ['pending'] } })),
+});
+add('get', '/api/telegram/miniapp/uzpost/offices', 'listTelegramMiniAppUzpostOffices', 'Telegram Mini App', 'List cached UzPost branch indexes and map coordinates', {
+  public: true, schema: envelope(array(object({ index: string, latitude: { type: 'number' }, longitude: { type: 'number' } }))),
+});
+add('get', '/api/telegram/miniapp/uzpost/offices/{index}', 'getTelegramMiniAppUzpostOffice', 'Telegram Mini App', 'Read a selected UzPost branch name and address', {
+  public: true, parameters: [param('index', { type: 'string', pattern: '^\\d{5,6}$' })], schema: envelope(object({ index: string, latitude: { type: 'number' }, longitude: { type: 'number' }, name: string, address: string })),
 });
 add('patch', '/api/orders/{id}', 'resolveTelegramOrder', 'Orders', 'Confirm or reject a pending Telegram customer order', {
   description: member + ' Confirming atomically records pair sales and deducts stock after checking availability. Rejection leaves inventory unchanged and notifies the buyer.',
