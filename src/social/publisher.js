@@ -116,7 +116,7 @@ function createSocialPublisher({ pool, telegram, loadProducts, uploadRoot, botUs
       let result;
       try {
         if (telegram.publishPartReceipt) {
-          const replyMarkup = botUsername ? { inline_keyboard: [[{ text: 'Buyurtma berish', url: `https://t.me/${botUsername}?start=order_${job.id}` }]] } : null;
+          const replyMarkup = botUsername ? { inline_keyboard: [[{ text: 'Buyurtma berish', url: `https://t.me/${botUsername}?startapp=order_${job.id}` }]] } : null;
           result = await telegram.publishPartReceipt(job.target_chat_id, parts[index], uploadRoot, replyMarkup);
         }
         else {

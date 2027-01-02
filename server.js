@@ -69,6 +69,7 @@ const { enqueueNewProduct, publishingHistory, retryFailedJob, createSocialPublis
 const { enqueueProductEdit, retryFailedEdit, createSocialEditor } = require('./src/social/editor');
 const { startSocialRuntime } = require('./src/social/runtime');
 const { createTelegramOrders } = require('./src/social/telegram-orders');
+const { createTelegramMiniAppCheckout } = require('./src/social/telegram-miniapp');
 const { instagramConfig, createInstagramClient } = require('./src/social/instagram-api');
 const { createInstagramAccounts } = require('./src/social/instagram-accounts');
 const { enqueueInstagramProduct, createInstagramPublishing, startInstagramRuntime } = require('./src/social/instagram-publishing');
@@ -88,6 +89,7 @@ if (!telegram && env.TELEGRAM_PUBLISHING_ENABLED === 'true') {
 }
 const telegramConnections = createTelegramConnections({ pool, telegram, botUsername: telegram ? telegramBotUsername : null, clock });
 const telegramOrders = createTelegramOrders({ pool, telegram, botUsername: telegramBotUsername, uploadRoot: UPLOAD_DIR, logger, clock });
+const telegramMiniApp = createTelegramMiniAppCheckout({ pool, botToken: env.TELEGRAM_BOT_TOKEN, telegram, logger, clock });
 
 const publishingDependencies = { pool, telegram, uploadRoot: UPLOAD_DIR, logger,
     async loadProducts(productId, storeId) {
@@ -147,7 +149,7 @@ app.use((request, response, next) => {
     response.setHeader("Access-Control-Allow-Origin", origin);
     response.setHeader("Vary", "Origin");
     response.setHeader("Access-Control-Allow-Credentials", "true");
-    response.setHeader("Access-Control-Allow-Headers", "Content-Type");
+    response.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Telegram-Init-Data");
     response.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS");
   }
 
@@ -1665,6 +1667,38 @@ route("get", "/api/integrations/telegram", requireAuth, requireStoreOwner, requi
 route("get", "/api/orders", requireAuth, requireStoreOwner, async (request, response) => {
   const status = typeof request.query.status === 'string' ? request.query.status : 'all';
   apiData(response, await telegramOrders.list(currentStoreId(request), status));
+});
+
+function miniAppInitData(request) { return String(request.get('X-Telegram-Init-Data') || ''); }
+route("post", "/api/telegram/miniapp/bootstrap", async (request, response) => {
+  apiData(response, await telegramMiniApp.bootstrap(miniAppInitData(request)), 201);
+});
+route("get", "/api/telegram/miniapp/draft/:token", async (request, response) => {
+  apiData(response, await telegramMiniApp.getDraft(miniAppInitData(request), request.params.token));
+});
+route("get", "/api/telegram/miniapp/draft/:token/contact", async (request, response) => {
+  apiData(response, await telegramMiniApp.contactStatus(miniAppInitData(request), request.params.token));
+});
+route("post", "/api/telegram/miniapp/draft/:token/items", async (request, response) => {
+  apiData(response, await telegramMiniApp.addItem(miniAppInitData(request), request.params.token, request.body || {}), 201);
+});
+route("delete", "/api/telegram/miniapp/draft/:token/items/:itemId", async (request, response) => {
+  apiData(response, await telegramMiniApp.removeItem(miniAppInitData(request), request.params.token, request.params.itemId));
+});
+route("post", "/api/telegram/miniapp/draft/:token/contact", async (request, response) => {
+  apiData(response, await telegramMiniApp.beginContactShare(miniAppInitData(request), request.params.token), 202);
+});
+route("put", "/api/telegram/miniapp/draft/:token/delivery", async (request, response) => {
+  apiData(response, await telegramMiniApp.setDelivery(miniAppInitData(request), request.params.token, request.body || {}));
+});
+route("post", "/api/telegram/miniapp/draft/:token/submit", async (request, response) => {
+  apiData(response, await telegramMiniApp.submit(miniAppInitData(request), request.params.token, request.body || {}), 201);
+});
+route("get", "/api/telegram/miniapp/uzpost/offices", async (request, response) => {
+  apiData(response, await telegramMiniApp.listUzpostOffices());
+});
+route("get", "/api/telegram/miniapp/uzpost/offices/:index", async (request, response) => {
+  apiData(response, await telegramMiniApp.officeDetail(request.params.index));
 });
 
 route("patch", "/api/orders/:id", requireAuth, requireStoreOwner, async (request, response) => {
