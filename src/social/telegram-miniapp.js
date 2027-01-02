@@ -187,10 +187,15 @@ function createTelegramMiniAppCheckout({ pool, botToken, telegram, logger = cons
   async function beginContactShare(initData, token) {
     const user = identity(initData), connection = await pool.getConnection();
     try {
+      await connection.beginTransaction();
       const draft = await ownedDraft(connection, token, user.userId, true);
+      await connection.execute(`UPDATE telegram_order_drafts SET status='shopping' WHERE telegram_user_id=? AND id<>? AND status='awaiting_contact'
+        AND expires_at>CURRENT_TIMESTAMP`, [user.userId, draft.id]);
       await connection.execute(`UPDATE telegram_order_drafts SET checkout_mode='miniapp',status='awaiting_contact',expires_at=DATE_ADD(CURRENT_TIMESTAMP,INTERVAL 1 HOUR) WHERE id=?`, [draft.id]);
+      await connection.commit();
       return { awaitingContact: true };
-    } finally { connection.release(); }
+    } catch (error) { try { await connection.rollback(); } catch {} throw error; }
+    finally { connection.release(); }
   }
   async function setDelivery(initData, token, value) {
     const user = identity(initData);

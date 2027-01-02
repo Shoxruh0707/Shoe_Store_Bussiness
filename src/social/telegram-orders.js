@@ -202,7 +202,8 @@ function createTelegramOrders({ pool, telegram, botUsername, uploadRoot, logger 
     let response;
     try {
       await connection.beginTransaction();
-      const [rows] = await connection.execute(`SELECT * FROM telegram_order_drafts WHERE telegram_user_id=? AND telegram_chat_id=? AND status IN ('awaiting_contact','awaiting_location') AND expires_at>CURRENT_TIMESTAMP ORDER BY updated_at DESC,id DESC LIMIT 1 FOR UPDATE`, [String(from.id), String(chat.id)]);
+      const [rows] = await connection.execute(`SELECT * FROM telegram_order_drafts WHERE telegram_user_id=? AND telegram_chat_id=? AND status IN ('awaiting_contact','awaiting_location') AND expires_at>CURRENT_TIMESTAMP
+        ORDER BY CASE WHEN status='awaiting_contact' THEN 0 ELSE 1 END,updated_at DESC,id DESC LIMIT 1 FOR UPDATE`, [String(from.id), String(chat.id)]);
       const draft = rows[0];
       if (!draft) { await connection.rollback(); return false; }
       if (message.contact) {
