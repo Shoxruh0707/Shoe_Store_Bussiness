@@ -17,7 +17,7 @@ function verifyTelegramInitData(initData, botToken, now = Date.now(), maxAgeSeco
   if (!hash) throw fail('Telegram sessiyasi tasdiqlanmadi.', 401);
   params.delete('hash');
   const check = [...params.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, value]) => `${key}=${value}`).join('\n');
-  const secret = crypto.createHmac('sha256', botToken).update('WebAppData').digest();
+  const secret = crypto.createHmac('sha256', 'WebAppData').update(botToken).digest();
   const expected = crypto.createHmac('sha256', secret).update(check).digest('hex');
   if (!safeEqualHex(hash, expected)) throw fail('Telegram sessiyasi tasdiqlanmadi.', 401);
   const authDate = Number(params.get('auth_date'));
